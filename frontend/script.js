@@ -1,111 +1,196 @@
-const API_URL = "http://127.0.0.1:8000";
+const API_URL =
+    window.location.port === "8000" ? "" : "http://127.0.0.1:8000";
+
+const CATEGORY_PALETTE = [
+    "#4f46e5",
+    "#10b981",
+    "#f59e0b",
+    "#ec4899",
+    "#06b6d4",
+    "#8b5cf6",
+    "#ef4444",
+    "#14b8a6",
+];
 
 let token = localStorage.getItem("token");
-let allExpenses = [];
-let isLoading = false;
+let currentExpenses = [];
+let categoryChartInstance = null;
+let pendingDeleteId = null;
 
+const queryState = {
+    search: "",
+    category: "",
+    start_date: "",
+    end_date: "",
+    sort_by: "date",
+    order: "desc",
+    limit: 10,
+    offset: 0,
+    total: 0,
+};
 
 // =========================
-// REGISTER
+// UI HELPERS (TOASTS & ALERTS)
 // =========================
 
-async function register() {
+function showToast(message, type = "info") {
+    const container = document.getElementById("toastContainer");
+    if (!container) return;
+
+    const toast = document.createElement("div");
+    toast.className = `toast ${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+        toast.remove();
+    }, 3200);
+}
+
+function setInlineMessage(elementId, message = "") {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    if (!message) {
+        el.textContent = "";
+        el.classList.add("hidden");
+        return;
+    }
+    el.textContent = message;
+    el.classList.remove("hidden");
+}
+
+function formatCurrency(amount) {
+    return new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    }).format(Number(amount || 0));
+}
+
+function categoryColor(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i += 1) {
+        hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    }
+    return CATEGORY_PALETTE[hash % CATEGORY_PALETTE.length];
+}
+
+function setButtonLoading(button, isBusy, busyLabel, idleLabel) {
+    if (!button) return;
+    button.disabled = isBusy;
+    button.textContent = isBusy ? busyLabel : idleLabel;
+}
+
+// =========================
+// AUTH
+// =========================
+
+async function handleRegister(event) {
+    event.preventDefault();
+    setInlineMessage("authMessage", "");
+
     const email = document.getElementById("email").value.trim();
     const password = document.getElementById("password").value;
-    const confirmPassword =
-        document.getElementById("confirmPassword").value;
+    const confirmPassword = document.getElementById("confirmPassword").value;
+    const button = document.getElementById("registerButton");
 
     if (!email || !password || !confirmPassword) {
-        alert("Please fill in all fields.");
+        setInlineMessage("authMessage", "Please fill in all fields.");
+        return;
+    }
+    if (password.length < 8) {
+        setInlineMessage(
+            "authMessage",
+            "Password must be at least 8 characters."
+        );
+        return;
+    }
+    if (password !== confirmPassword) {
+        setInlineMessage("authMessage", "Passwords do not match.");
         return;
     }
 
-    if (password !== confirmPassword) {
-        alert("Passwords do not match.");
-        return;
-    }
+    setButtonLoading(button, true, "Creating account...", "Create Account");
 
     try {
         const response = await fetch(`${API_URL}/register`, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ email, password })
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password }),
         });
-
         const data = await response.json();
 
         if (!response.ok) {
-            alert(data.detail || "Registration failed.");
+            const detail = Array.isArray(data.detail)
+                ? data.detail[0]?.msg
+                : data.detail;
+            setInlineMessage("authMessage", detail || "Registration failed.");
             return;
         }
 
-        alert("Registration successful!");
-        window.location.href = "login.html";
-
+        showToast("Account created! Redirecting to login...", "success");
+        setTimeout(() => {
+            window.location.href = "login.html";
+        }, 700);
     } catch (error) {
         console.error(error);
-        alert("Cannot connect to the server.");
+        setInlineMessage("authMessage", "Cannot connect to the server.");
+    } finally {
+        setButtonLoading(button, false, "Creating account...", "Create Account");
     }
 }
 
+async function handleLogin(event) {
+    event.preventDefault();
+    setInlineMessage("authMessage", "");
 
-// =========================
-// LOGIN
-// =========================
-
-async function login() {
     const email = document.getElementById("email").value.trim();
     const password = document.getElementById("password").value;
+    const button = document.getElementById("loginButton");
 
     if (!email || !password) {
-        alert("Please enter your email and password.");
+        setInlineMessage("authMessage", "Please enter your email and password.");
         return;
     }
+
+    setButtonLoading(button, true, "Signing in...", "Sign In");
 
     try {
         const response = await fetch(`${API_URL}/login`, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ email, password })
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password }),
         });
-
         const data = await response.json();
 
         if (!response.ok) {
-            alert(data.detail || "Login failed.");
+            const detail = Array.isArray(data.detail)
+                ? data.detail[0]?.msg
+                : data.detail;
+            setInlineMessage("authMessage", detail || "Invalid credentials.");
             return;
         }
 
         token = data.access_token;
         localStorage.setItem("token", token);
-
         window.location.href = "index.html";
-
     } catch (error) {
         console.error(error);
-        alert("Cannot connect to the server.");
+        setInlineMessage("authMessage", "Cannot connect to the server.");
+    } finally {
+        setButtonLoading(button, false, "Signing in...", "Sign In");
     }
 }
-
-
-// =========================
-// LOGOUT
-// =========================
 
 function logout() {
     localStorage.removeItem("token");
     token = null;
-
     window.location.replace("login.html");
 }
 
-
 // =========================
-// API HELPER
+// API REQUEST HELPER
 // =========================
 
 async function apiRequest(path, options = {}) {
@@ -114,489 +199,629 @@ async function apiRequest(path, options = {}) {
         throw new Error("Please log in again.");
     }
 
-    const headers = {
-        ...(options.headers || {}),
-        "Authorization": `Bearer ${token}`
-    };
-
     const response = await fetch(`${API_URL}${path}`, {
         ...options,
-        headers
+        headers: {
+            ...(options.headers || {}),
+            Authorization: `Bearer ${token}`,
+        },
     });
 
     if (response.status === 401) {
-        localStorage.removeItem("token");
-        token = null;
-
-        window.location.replace("login.html");
-
+        logout();
         throw new Error("Your session has expired.");
     }
 
     return response;
 }
 
-
 // =========================
-// LOAD EXPENSES
-// =========================
-
-async function loadExpenses() {
-    if (isLoading) {
-        return;
-    }
-
-    isLoading = true;
-
-    const container = document.getElementById("expenses");
-
-    if (container) {
-        container.textContent = "Loading expenses...";
-    }
-
-    try {
-        const response = await apiRequest("/expenses");
-
-        if (!response.ok) {
-            throw new Error("Failed to load expenses.");
-        }
-
-        allExpenses = await response.json();
-
-        updateCategoryOptions();
-        updateSpendingSummary(allExpenses);
-        applyFilters();
-
-    } catch (error) {
-        console.error(error);
-
-        if (container && token) {
-            container.textContent =
-                "Unable to load expenses. Please try refreshing.";
-        }
-
-    } finally {
-        isLoading = false;
-    }
-}
-
-
-// =========================
-// SPENDING SUMMARY
+// SUMMARY & ANALYTICS
 // =========================
 
-function updateSpendingSummary(expenses) {
-    const totalElement = document.getElementById("totalSpending");
-    const monthlyElement = document.getElementById("monthlySpending");
-
-    if (!totalElement || !monthlyElement) {
-        return;
+async function loadSummary() {
+    const response = await apiRequest("/expenses/summary");
+    if (!response.ok) {
+        throw new Error("Failed to load summary.");
     }
+    const summary = await response.json();
 
-    const total = expenses.reduce(
-        (sum, expense) => sum + Number(expense.amount),
-        0
+    document.getElementById("totalSpending").textContent = formatCurrency(
+        summary.total_spending
+    );
+    document.getElementById("monthlySpending").textContent = formatCurrency(
+        summary.monthly_spending
     );
 
-    const now = new Date();
-    const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
+    const topCat = summary.by_category[0];
+    document.getElementById("topCategory").textContent = topCat
+        ? topCat.category
+        : "—";
+    document.getElementById("summaryTransactionCount").textContent =
+        `${summary.expense_count} transaction${summary.expense_count === 1 ? "" : "s"}`;
 
-    const monthlyTotal = expenses.reduce((sum, expense) => {
-        const [year, month] = expense.date.split("-").map(Number);
-
-        if (year === currentYear && month === currentMonth) {
-            return sum + Number(expense.amount);
-        }
-
-        return sum;
-    }, 0);
-
-    totalElement.textContent = formatCurrency(total);
-    monthlyElement.textContent = formatCurrency(monthlyTotal);
+    updateCategoryFilterOptions(summary.by_category);
+    renderCategoryAnalytics(summary.by_category, Number(summary.total_spending));
 }
 
-
-function formatCurrency(amount) {
-    return new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-    }).format(amount);
-}
-
-
-// =========================
-// DISPLAY EXPENSES
-// =========================
-
-function displayExpenses(expenses) {
-    const container = document.getElementById("expenses");
-    const countElement = document.getElementById("expenseCount");
-
-    container.replaceChildren();
-
-    if (countElement) {
-        countElement.textContent =
-            `${expenses.length} expense${expenses.length === 1 ? "" : "s"}`;
-    }
-
-    if (expenses.length === 0) {
-        const message = document.createElement("p");
-        message.className = "empty-state";
-        message.textContent = allExpenses.length === 0
-            ? "No expenses yet. Add your first expense above."
-            : "No expenses match your filters.";
-
-        container.appendChild(message);
-        return;
-    }
-
-    expenses.forEach(expense => {
-        const card = document.createElement("article");
-        card.className = "expense-card";
-
-        const top = document.createElement("div");
-        top.className = "expense-card-top";
-
-        const title = document.createElement("h3");
-        title.textContent = expense.title;
-
-        const amount = document.createElement("p");
-        amount.className = "expense-amount";
-        amount.textContent = formatCurrency(Number(expense.amount));
-
-        top.append(title, amount);
-
-        const category = document.createElement("span");
-        category.className = "category-tag";
-        category.textContent = expense.category;
-
-        const date = document.createElement("p");
-        date.className = "expense-date";
-        date.textContent = `Date: ${expense.date}`;
-
-        const description = document.createElement("p");
-        description.className = "expense-description";
-        description.textContent =
-            expense.description || "No description";
-
-        const actions = document.createElement("div");
-        actions.className = "expense-actions";
-
-        const editButton = document.createElement("button");
-        editButton.type = "button";
-        editButton.className = "edit-button";
-        editButton.textContent = "Edit";
-        editButton.addEventListener("click", () => {
-            editExpense(expense.id);
-        });
-
-        const deleteButton = document.createElement("button");
-        deleteButton.type = "button";
-        deleteButton.className = "delete-button";
-        deleteButton.textContent = "Delete";
-        deleteButton.addEventListener("click", () => {
-            deleteExpense(expense.id);
-        });
-
-        actions.append(editButton, deleteButton);
-
-        card.append(top, category, date, description, actions);
-
-        container.appendChild(card);
-    });
-}
-
-
-// =========================
-// READ FORM DATA
-// =========================
-
-function getExpenseFormData() {
-    const title = document.getElementById("title").value.trim();
-    const amountValue = document.getElementById("amount").value;
-    const category = document.getElementById("category").value.trim();
-    const date = document.getElementById("date").value;
-    const description =
-        document.getElementById("description").value.trim();
-
-    if (!title || !amountValue || !category || !date) {
-        alert("Please fill in the title, amount, category, and date.");
-        return null;
-    }
-
-    const amount = Number(amountValue);
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-        alert("Amount must be greater than zero.");
-        return null;
-    }
-
-    return {
-        title,
-        amount,
-        category,
-        date,
-        description: description || null
-    };
-}
-
-
-// =========================
-// ADD OR UPDATE EXPENSE
-// =========================
-
-async function handleAddExpense(event) {
-    if (event) {
-        event.preventDefault();
-    }
-
-    const editId = document.getElementById("editId").value;
-    const expense = getExpenseFormData();
-
-    if (!expense) {
-        return;
-    }
-
-    try {
-        const isEditing = Boolean(editId);
-
-        const response = await apiRequest(
-            isEditing ? `/expenses/${editId}` : "/expenses",
-            {
-                method: isEditing ? "PUT" : "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(expense)
-            }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            alert(data.detail || "Unable to save expense.");
-            return;
-        }
-
-        alert(isEditing
-            ? "Expense updated successfully!"
-            : "Expense added successfully!");
-
-        clearExpenseForm();
-        await loadExpenses();
-
-    } catch (error) {
-        console.error(error);
-        alert(error.message || "Could not connect to the server.");
-    }
-}
-
-
-// =========================
-// EDIT EXPENSE
-// =========================
-
-async function editExpense(expenseId) {
-    const expense = allExpenses.find(
-        item => item.id === expenseId
-    );
-
-    if (!expense) {
-        alert("Expense not found. Refresh and try again.");
-        return;
-    }
-
-    document.getElementById("title").value = expense.title;
-    document.getElementById("amount").value = expense.amount;
-    document.getElementById("category").value = expense.category;
-    document.getElementById("date").value = expense.date;
-    document.getElementById("description").value =
-        expense.description || "";
-
-    document.getElementById("editId").value = expense.id;
-    document.getElementById("formHeading").textContent = "Edit Expense";
-    document.getElementById("addButton").textContent = "Update Expense";
-
-    document.querySelector(".expense-form").scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-    });
-
-    document.getElementById("title").focus();
-}
-
-
-// =========================
-// DELETE EXPENSE
-// =========================
-
-async function deleteExpense(expenseId) {
-    const confirmed = confirm(
-        "Are you sure you want to delete this expense?"
-    );
-
-    if (!confirmed) {
-        return;
-    }
-
-    try {
-        const response = await apiRequest(
-            `/expenses/${expenseId}`,
-            { method: "DELETE" }
-        );
-
-        if (!response.ok) {
-            const data = await response.json();
-            alert(data.detail || "Failed to delete expense.");
-            return;
-        }
-
-        await loadExpenses();
-
-    } catch (error) {
-        console.error(error);
-        alert(error.message || "Could not connect to the server.");
-    }
-}
-
-
-// =========================
-// CLEAR FORM
-// =========================
-
-function clearExpenseForm() {
-    document.getElementById("expenseForm").reset();
-    document.getElementById("editId").value = "";
-    document.getElementById("formHeading").textContent = "Add Expense";
-    document.getElementById("addButton").textContent = "Add Expense";
-}
-
-
-// =========================
-// CATEGORY FILTER OPTIONS
-// =========================
-
-function updateCategoryOptions() {
+function updateCategoryFilterOptions(byCategory) {
     const select = document.getElementById("categoryFilter");
+    if (!select) return;
 
-    if (!select) {
-        return;
-    }
-
-    const previousValue = select.value;
-
-    const categories = [
-        ...new Set(
-            allExpenses
-                .map(expense => expense.category.trim())
-                .filter(Boolean)
-        )
-    ].sort((a, b) => a.localeCompare(b));
+    const currentSelection = queryState.category;
+    const categories = byCategory
+        .map((item) => item.category)
+        .sort((a, b) => a.localeCompare(b));
 
     select.replaceChildren();
-
     const allOption = document.createElement("option");
     allOption.value = "";
     allOption.textContent = "All Categories";
     select.appendChild(allOption);
 
-    categories.forEach(category => {
+    categories.forEach((category) => {
         const option = document.createElement("option");
         option.value = category;
         option.textContent = category;
         select.appendChild(option);
     });
 
-    if (categories.includes(previousValue)) {
-        select.value = previousValue;
+    if (categories.includes(currentSelection)) {
+        select.value = currentSelection;
     }
 }
 
+function renderCategoryAnalytics(byCategory, totalSpending) {
+    const breakdownEl = document.getElementById("categoryBreakdown");
+    const chartWrapper = document.querySelector(".chart-wrapper");
+    const canvas = document.getElementById("categoryChart");
 
-// =========================
-// APPLY FILTERS
-// =========================
+    breakdownEl.replaceChildren();
 
-function applyFilters() {
-    const category = document.getElementById("categoryFilter").value;
-    const startDate = document.getElementById("startDate").value;
-    const endDate = document.getElementById("endDate").value;
+    if (!byCategory.length || totalSpending <= 0) {
+        if (categoryChartInstance) {
+            categoryChartInstance.destroy();
+            categoryChartInstance = null;
+        }
+        chartWrapper?.classList.add("hidden");
 
-    if (startDate && endDate && startDate > endDate) {
-        alert("The start date cannot be after the end date.");
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "Add expenses to see your category breakdown.";
+        breakdownEl.appendChild(empty);
         return;
     }
 
-    const filteredExpenses = allExpenses.filter(expense => {
-        const matchesCategory =
-            !category || expense.category.trim() === category;
+    if (typeof window.Chart === "function" && canvas) {
+        chartWrapper?.classList.remove("hidden");
+        const labels = byCategory.map((item) => item.category);
+        const values = byCategory.map((item) => Number(item.total));
+        const colors = labels.map((label) => categoryColor(label));
 
-        const matchesStartDate =
-            !startDate || expense.date >= startDate;
+        if (categoryChartInstance) {
+            categoryChartInstance.destroy();
+        }
+        categoryChartInstance = new window.Chart(canvas, {
+            type: "doughnut",
+            data: {
+                labels,
+                datasets: [
+                    {
+                        data: values,
+                        backgroundColor: colors,
+                        borderWidth: 2,
+                        borderColor: "#ffffff",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: "66%",
+                plugins: {
+                    legend: { display: false },
+                },
+            },
+        });
+    } else {
+        chartWrapper?.classList.add("hidden");
+    }
 
-        const matchesEndDate =
-            !endDate || expense.date <= endDate;
+    byCategory.forEach((item) => {
+        const amount = Number(item.total);
+        const pct = totalSpending > 0 ? Math.round((amount / totalSpending) * 100) : 0;
 
-        return (
-            matchesCategory &&
-            matchesStartDate &&
-            matchesEndDate
-        );
+        const row = document.createElement("div");
+        row.className = "breakdown-row";
+
+        const meta = document.createElement("div");
+        meta.className = "breakdown-meta";
+
+        const name = document.createElement("span");
+        name.className = "breakdown-name";
+        name.textContent = `${item.category} (${item.count})`;
+
+        const value = document.createElement("span");
+        value.className = "breakdown-amount";
+        value.textContent = `${formatCurrency(amount)} · ${pct}%`;
+
+        meta.append(name, value);
+
+        const track = document.createElement("div");
+        track.className = "breakdown-track";
+
+        const fill = document.createElement("div");
+        fill.className = "breakdown-fill";
+        fill.style.width = `${pct}%`;
+        fill.style.backgroundColor = categoryColor(item.category);
+
+        track.appendChild(fill);
+        row.append(meta, track);
+        breakdownEl.appendChild(row);
     });
-
-    displayExpenses(filteredExpenses);
 }
 
-
 // =========================
-// RESET FILTERS
+// EXPENSES LIST & PAGINATION
 // =========================
 
-function resetFilters() {
-    document.getElementById("categoryFilter").value = "";
-    document.getElementById("startDate").value = "";
-    document.getElementById("endDate").value = "";
-
-    displayExpenses(allExpenses);
+function buildExpensesQueryString() {
+    const params = new URLSearchParams();
+    if (queryState.category) params.set("category", queryState.category);
+    if (queryState.start_date) params.set("start_date", queryState.start_date);
+    if (queryState.end_date) params.set("end_date", queryState.end_date);
+    if (queryState.search) params.set("search", queryState.search);
+    params.set("sort_by", queryState.sort_by);
+    params.set("order", queryState.order);
+    params.set("limit", String(queryState.limit));
+    params.set("offset", String(queryState.offset));
+    return params.toString();
 }
 
+async function loadExpenses() {
+    const container = document.getElementById("expenses");
+    if (!container) return;
+
+    const qs = buildExpensesQueryString();
+    const response = await apiRequest(`/expenses?${qs}`);
+    if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to load expenses.");
+    }
+
+    const page = await response.json();
+    currentExpenses = page.items;
+    queryState.total = page.total;
+
+    renderExpenses(page.items);
+    updatePaginationUI(page);
+}
+
+async function refreshDashboard() {
+    try {
+        await Promise.all([loadSummary(), loadExpenses()]);
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || "Unable to refresh dashboard.", "error");
+    }
+}
+
+function renderExpenses(items) {
+    const container = document.getElementById("expenses");
+    const countEl = document.getElementById("expenseCount");
+
+    container.replaceChildren();
+    countEl.textContent = `${queryState.total} matching expense${queryState.total === 1 ? "" : "s"}`;
+
+    if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent =
+            queryState.total === 0 && !hasActiveFilters()
+                ? "No expenses yet. Add your first expense on the left."
+                : "No expenses match your current filters.";
+        container.appendChild(empty);
+        return;
+    }
+
+    items.forEach((expense) => {
+        const card = document.createElement("article");
+        card.className = "expense-card";
+
+        const main = document.createElement("div");
+        main.className = "expense-main";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "expense-title-row";
+
+        const title = document.createElement("h3");
+        title.textContent = expense.title;
+
+        const tag = document.createElement("span");
+        tag.className = "category-tag";
+        tag.textContent = expense.category;
+
+        titleRow.append(title, tag);
+
+        const meta = document.createElement("div");
+        meta.className = "expense-meta";
+
+        const dateEl = document.createElement("span");
+        dateEl.textContent = expense.date;
+
+        const descEl = document.createElement("span");
+        descEl.textContent = expense.description || "No description";
+
+        meta.append(dateEl, descEl);
+        main.append(titleRow, meta);
+
+        const side = document.createElement("div");
+        side.className = "expense-side";
+
+        const amount = document.createElement("span");
+        amount.className = "expense-amount";
+        amount.textContent = formatCurrency(expense.amount);
+
+        const actions = document.createElement("div");
+        actions.className = "expense-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "edit-button";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => startEditExpense(expense.id));
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "delete-button";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.addEventListener("click", () =>
+            openDeleteModal(expense.id, expense.title)
+        );
+
+        actions.append(editBtn, deleteBtn);
+        side.append(amount, actions);
+        card.append(main, side);
+        container.appendChild(card);
+    });
+}
+
+function updatePaginationUI(page) {
+    const infoEl = document.getElementById("paginationInfo");
+    const prevBtn = document.getElementById("prevPageButton");
+    const nextBtn = document.getElementById("nextPageButton");
+
+    if (page.total === 0) {
+        infoEl.textContent = "0 results";
+    } else {
+        const start = page.offset + 1;
+        const end = Math.min(page.offset + page.items.length, page.total);
+        infoEl.textContent = `Showing ${start}–${end} of ${page.total}`;
+    }
+
+    prevBtn.disabled = page.offset <= 0;
+    nextBtn.disabled = page.offset + page.limit >= page.total;
+}
+
+function hasActiveFilters() {
+    return Boolean(
+        queryState.search ||
+            queryState.category ||
+            queryState.start_date ||
+            queryState.end_date
+    );
+}
 
 // =========================
-// INITIALIZE DASHBOARD
+// CREATE / EDIT / DELETE
 // =========================
+
+function getExpenseFormData() {
+    const title = document.getElementById("title").value.trim();
+    const amountRaw = document.getElementById("amount").value;
+    const category = document.getElementById("category").value.trim();
+    const dateVal = document.getElementById("date").value;
+    const description = document.getElementById("description").value.trim();
+
+    if (!title || !amountRaw || !category || !dateVal) {
+        setInlineMessage(
+            "formMessage",
+            "Please fill in title, amount, category, and date."
+        );
+        return null;
+    }
+
+    const amount = Number(amountRaw);
+    if (!Number.isFinite(amount) || amount <= 0) {
+        setInlineMessage("formMessage", "Amount must be greater than zero.");
+        return null;
+    }
+
+    return {
+        title,
+        amount: amount.toFixed(2),
+        category,
+        date: dateVal,
+        description: description || null,
+    };
+}
+
+async function handleExpenseSubmit(event) {
+    event.preventDefault();
+    setInlineMessage("formMessage", "");
+
+    const payload = getExpenseFormData();
+    if (!payload) return;
+
+    const editId = document.getElementById("editId").value;
+    const isEditing = Boolean(editId);
+    const submitBtn = document.getElementById("addButton");
+
+    setButtonLoading(
+        submitBtn,
+        true,
+        isEditing ? "Saving..." : "Adding...",
+        isEditing ? "Update Expense" : "Add Expense"
+    );
+
+    try {
+        const response = await apiRequest(
+            isEditing ? `/expenses/${editId}` : "/expenses",
+            {
+                method: isEditing ? "PATCH" : "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            }
+        );
+
+        const data = await response.json();
+        if (!response.ok) {
+            const detail = Array.isArray(data.detail)
+                ? data.detail[0]?.msg
+                : data.detail;
+            setInlineMessage("formMessage", detail || "Unable to save expense.");
+            return;
+        }
+
+        showToast(
+            isEditing ? "Expense updated." : "Expense added.",
+            "success"
+        );
+        clearExpenseForm();
+        await refreshDashboard();
+    } catch (error) {
+        console.error(error);
+        setInlineMessage(
+            "formMessage",
+            error.message || "Could not connect to server."
+        );
+    } finally {
+        const stillEditing = Boolean(document.getElementById("editId").value);
+        setButtonLoading(
+            submitBtn,
+            false,
+            "Saving...",
+            stillEditing ? "Update Expense" : "Add Expense"
+        );
+    }
+}
+
+function startEditExpense(expenseId) {
+    const expense = currentExpenses.find((item) => item.id === expenseId);
+    if (!expense) {
+        showToast("Expense not found. Refreshing...", "error");
+        refreshDashboard();
+        return;
+    }
+
+    setInlineMessage("formMessage", "");
+    document.getElementById("title").value = expense.title;
+    document.getElementById("amount").value = expense.amount;
+    document.getElementById("category").value = expense.category;
+    document.getElementById("date").value = expense.date;
+    document.getElementById("description").value = expense.description || "";
+    document.getElementById("editId").value = expense.id;
+
+    document.getElementById("formHeading").textContent = "Edit Expense";
+    document.getElementById("formSubheading").textContent =
+        "Update this transaction and save.";
+    document.getElementById("addButton").textContent = "Update Expense";
+    document.getElementById("clearButton").textContent = "Cancel Edit";
+
+    document.querySelector(".expense-form").scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+    });
+    document.getElementById("title").focus();
+}
+
+function clearExpenseForm() {
+    const form = document.getElementById("expenseForm");
+    if (!form) return;
+    form.reset();
+    setInlineMessage("formMessage", "");
+    document.getElementById("editId").value = "";
+    document.getElementById("formHeading").textContent = "Add Expense";
+    document.getElementById("formSubheading").textContent =
+        "Record a new transaction.";
+    document.getElementById("addButton").textContent = "Add Expense";
+    document.getElementById("clearButton").textContent = "Clear";
+    setDefaultDateInput();
+}
+
+function setDefaultDateInput() {
+    const dateInput = document.getElementById("date");
+    if (dateInput && !dateInput.value) {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        dateInput.value = `${yyyy}-${mm}-${dd}`;
+    }
+}
+
+function openDeleteModal(expenseId, title) {
+    pendingDeleteId = expenseId;
+    document.getElementById("deleteModalMessage").textContent =
+        `Delete "${title}"? This action cannot be undone.`;
+    document.getElementById("deleteModal").classList.remove("hidden");
+}
+
+function closeDeleteModal() {
+    pendingDeleteId = null;
+    document.getElementById("deleteModal").classList.add("hidden");
+}
+
+async function confirmDeleteExpense() {
+    if (!pendingDeleteId) return;
+    const confirmBtn = document.getElementById("confirmDeleteButton");
+    setButtonLoading(confirmBtn, true, "Deleting...", "Delete");
+
+    try {
+        const response = await apiRequest(`/expenses/${pendingDeleteId}`, {
+            method: "DELETE",
+        });
+
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            showToast(data.detail || "Failed to delete expense.", "error");
+            return;
+        }
+
+        if (
+            currentExpenses.length === 1 &&
+            queryState.offset >= queryState.limit
+        ) {
+            queryState.offset -= queryState.limit;
+        }
+
+        closeDeleteModal();
+        showToast("Expense deleted.", "success");
+        await refreshDashboard();
+    } catch (error) {
+        console.error(error);
+        showToast(error.message || "Could not connect to server.", "error");
+    } finally {
+        setButtonLoading(confirmBtn, false, "Deleting...", "Delete");
+    }
+}
+
+// =========================
+// FILTERS
+// =========================
+
+async function handleFilterSubmit(event) {
+    event.preventDefault();
+
+    const startDate = document.getElementById("startDate").value;
+    const endDate = document.getElementById("endDate").value;
+    if (startDate && endDate && startDate > endDate) {
+        showToast("Start date cannot be after end date.", "error");
+        return;
+    }
+
+    const [sortBy, order] = document
+        .getElementById("sortSelect")
+        .value.split(":");
+
+    queryState.search = document.getElementById("searchInput").value.trim();
+    queryState.category = document.getElementById("categoryFilter").value;
+    queryState.start_date = startDate;
+    queryState.end_date = endDate;
+    queryState.sort_by = sortBy;
+    queryState.order = order;
+    queryState.offset = 0;
+
+    try {
+        await loadExpenses();
+    } catch (error) {
+        showToast(error.message || "Unable to apply filters.", "error");
+    }
+}
+
+async function handleResetFilters() {
+    document.getElementById("filterForm").reset();
+    queryState.search = "";
+    queryState.category = "";
+    queryState.start_date = "";
+    queryState.end_date = "";
+    queryState.sort_by = "date";
+    queryState.order = "desc";
+    queryState.offset = 0;
+
+    try {
+        await loadExpenses();
+    } catch (error) {
+        showToast(error.message || "Unable to reset filters.", "error");
+    }
+}
+
+// =========================
+// INITIALIZATION
+// =========================
+
+document.getElementById("loginForm")?.addEventListener("submit", handleLogin);
+document
+    .getElementById("registerForm")
+    ?.addEventListener("submit", handleRegister);
 
 const expenseForm = document.getElementById("expenseForm");
-
 if (expenseForm) {
-    expenseForm.addEventListener("submit", handleAddExpense);
-}
+    if (window.location.port === "8000") {
+        const docsLink = document.getElementById("docsLink");
+        if (docsLink) docsLink.href = "/docs";
+    }
 
-document.getElementById("clearButton")?.addEventListener(
-    "click",
-    clearExpenseForm
-);
+    setDefaultDateInput();
+    expenseForm.addEventListener("submit", handleExpenseSubmit);
+    document
+        .getElementById("clearButton")
+        ?.addEventListener("click", clearExpenseForm);
+    document
+        .getElementById("logoutButton")
+        ?.addEventListener("click", logout);
+    document
+        .getElementById("refreshButton")
+        ?.addEventListener("click", refreshDashboard);
+    document
+        .getElementById("filterForm")
+        ?.addEventListener("submit", handleFilterSubmit);
+    document
+        .getElementById("resetFiltersButton")
+        ?.addEventListener("click", handleResetFilters);
 
-document.getElementById("refreshButton")?.addEventListener(
-    "click",
-    loadExpenses
-);
+    document
+        .getElementById("pageSizeSelect")
+        ?.addEventListener("change", async (e) => {
+            queryState.limit = Number(e.target.value);
+            queryState.offset = 0;
+            await loadExpenses().catch((err) => showToast(err.message, "error"));
+        });
 
-document.getElementById("applyFiltersButton")?.addEventListener(
-    "click",
-    applyFilters
-);
+    document
+        .getElementById("prevPageButton")
+        ?.addEventListener("click", async () => {
+            queryState.offset = Math.max(0, queryState.offset - queryState.limit);
+            await loadExpenses().catch((err) => showToast(err.message, "error"));
+        });
 
-document.getElementById("resetFiltersButton")?.addEventListener(
-    "click",
-    resetFilters
-);
+    document
+        .getElementById("nextPageButton")
+        ?.addEventListener("click", async () => {
+            if (queryState.offset + queryState.limit < queryState.total) {
+                queryState.offset += queryState.limit;
+                await loadExpenses().catch((err) => showToast(err.message, "error"));
+            }
+        });
 
-if (
-    window.location.pathname.endsWith("/index.html") &&
-    token
-) {
-    loadExpenses();
+    document
+        .getElementById("cancelDeleteButton")
+        ?.addEventListener("click", closeDeleteModal);
+    document
+        .getElementById("confirmDeleteButton")
+        ?.addEventListener("click", confirmDeleteExpense);
+
+    if (token) {
+        refreshDashboard();
+    }
 }

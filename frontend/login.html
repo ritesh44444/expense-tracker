@@ -3,39 +3,54 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - Expense Tracker</title>
+    <title>Login · Expense Tracker</title>
     <link rel="stylesheet" href="style.css">
 </head>
+<body class="auth-body">
+    <main class="auth-shell">
+        <section class="auth-card">
+            <div class="brand-badge">ET</div>
+            <h1>Welcome back</h1>
+            <p class="auth-subtitle">Sign in to view your spending and insights.</p>
 
-<body>
+            <div id="authMessage" class="inline-alert hidden" role="alert"></div>
 
-    <div class="auth-container">
+            <form id="loginForm" class="auth-form" novalidate>
+                <div class="input-group">
+                    <label for="email">Email</label>
+                    <input
+                        id="email"
+                        type="email"
+                        placeholder="you@example.com"
+                        autocomplete="email"
+                        required
+                    >
+                </div>
 
-        <h1>Expense Tracker</h1>
-        <h2>Login</h2>
+                <div class="input-group">
+                    <label for="password">Password</label>
+                    <input
+                        id="password"
+                        type="password"
+                        placeholder="Enter your password"
+                        autocomplete="current-password"
+                        required
+                    >
+                </div>
 
-        <input
-            id="email"
-            type="email"
-            placeholder="Email"
-        >
+                <button id="loginButton" type="submit" class="primary-button full-btn">
+                    Sign In
+                </button>
+            </form>
 
-        <input
-            id="password"
-            type="password"
-            placeholder="Password"
-        >
+            <p class="auth-footer">
+                Don't have an account?
+                <a href="register.html">Create one</a>
+            </p>
+        </section>
+    </main>
 
-        <button onclick="login()">Login</button>
-
-        <p>
-            Don't have an account?
-            <a href="register.html">Create one</a>
-        </p>
-
-    </div>
-
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
     <script src="script.js"></script>
-
 </body>
 </html>

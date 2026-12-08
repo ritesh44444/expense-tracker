@@ -1,20 +1,16 @@
-import os
-
-from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-load_dotenv()
+from backend.core.config import settings
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-engine = create_engine(DATABASE_URL)
+engine = create_engine(settings.database_url)
 SessionLocal = sessionmaker(bind=engine)
 
+
 def get_db():
+    """Yield a scoped SQLAlchemy session and close it after the request."""
     db = SessionLocal()
     try:
         yield db
     finally:
         db.close()
-
-

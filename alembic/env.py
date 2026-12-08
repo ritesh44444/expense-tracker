@@ -5,7 +5,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy import engine_from_config
 
-from backend.database import DATABASE_URL
+from backend.core.config import settings
 from backend.models import Base
 
 
@@ -26,7 +26,7 @@ def run_migrations_offline() -> None:
     """Run migrations in offline mode."""
 
     context.configure(
-        url=DATABASE_URL,
+        url=settings.database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -41,7 +41,7 @@ def run_migrations_online() -> None:
 
     connectable = engine_from_config(
         {
-            "sqlalchemy.url": DATABASE_URL
+            "sqlalchemy.url": settings.database_url
         },
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,

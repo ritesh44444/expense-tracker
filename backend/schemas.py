@@ -1,45 +1,78 @@
-from datetime import date, datetime
+from datetime import date as DateType, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class ExpenseCreate(BaseModel):
-    # CHANGED: bounded title so a 10k-char title can't be stored
     title: str = Field(min_length=1, max_length=100)
-    # CHANGED: Decimal + gt=0 rejects negative/zero and matches Numeric(10,2)
     amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
-    # CHANGED: bounded category
     category: str = Field(min_length=1, max_length=50)
-    date: date
-    # CHANGED: bounded optional description
+    date: DateType
     description: str | None = Field(default=None, max_length=500)
 
 
+class ExpenseUpdate(BaseModel):
+    """Partial update payload for PATCH /expenses/{expense_id}."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    amount: Decimal | None = Field(
+        default=None, gt=0, max_digits=10, decimal_places=2
+    )
+    category: str | None = Field(default=None, min_length=1, max_length=50)
+    date: DateType | None = None
+    description: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls_for_required_fields(self):
+        for field_name in ("title", "amount", "category", "date"):
+            if (
+                field_name in self.model_fields_set
+                and getattr(self, field_name) is None
+            ):
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
 class ExpenseResponse(BaseModel):
-    # CHANGED: modern config style; old inner `class Config` is deprecated
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     title: str
-    # CHANGED: Decimal so money isn't a float on the way out
     amount: Decimal
     category: str
-    date: date
+    date: DateType
     description: str | None
     created_at: datetime
 
 
+class PaginatedExpensesResponse(BaseModel):
+    items: list[ExpenseResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class CategorySummary(BaseModel):
+    category: str
+    total: Decimal
+    count: int
+
+
+class ExpenseSummaryResponse(BaseModel):
+    total_spending: Decimal
+    monthly_spending: Decimal
+    expense_count: int
+    by_category: list[CategorySummary]
+
+
 class UserCreate(BaseModel):
-    # CHANGED: EmailStr validates the shape of the email
     email: EmailStr
-    # CHANGED: min length so "a" isn't a password
     password: str = Field(min_length=8, max_length=128)
 
 
-# NEW: separate schema for login so registration rules
-# (e.g. min_length=8) don't silently apply to login, and so the
-# intent of the endpoint is clear.
+# Separate schema from UserCreate so registration rules (e.g. min_length=8)
+# do not silently apply at login.
 class UserLogin(BaseModel):
     email: EmailStr
     password: str

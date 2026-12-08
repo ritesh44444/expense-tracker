@@ -1,216 +1,273 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Expense Tracker</title>
+    <title>Dashboard · Expense Tracker</title>
     <link rel="stylesheet" href="style.css">
+    <script>
+        if (!localStorage.getItem("token")) {
+            window.location.replace("login.html");
+        }
+    </script>
 </head>
-
 <body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand-row">
+                <div class="brand-badge small">ET</div>
+                <div>
+                    <h1>Expense Tracker</h1>
+                    <p>Personal ledger &amp; spending insights</p>
+                </div>
+            </div>
 
-    <!-- Header -->
-    <header class="header">
-        <div>
-            <h1>Expense Tracker</h1>
-            <p>Manage your money, one expense at a time.</p>
+            <div class="topbar-actions">
+                <a id="docsLink" href="http://127.0.0.1:8000/docs" target="_blank" rel="noopener noreferrer" class="ghost-link">
+                    API Docs
+                </a>
+                <button type="button" id="logoutButton" class="logout-button">
+                    Logout
+                </button>
+            </div>
         </div>
-
-        <button class="logout-button" onclick="logout()">
-            Logout
-        </button>
     </header>
 
-    <main>
-
-        <!-- Spending Summary -->
-        <section class="summary-container">
-
-            <div class="summary-card">
+    <main class="dashboard">
+        <!-- KPI Summary Cards -->
+        <section class="summary-container" aria-label="Spending summary">
+            <article class="summary-card accent-indigo">
                 <p class="summary-label">Total Spending</p>
                 <h2 id="totalSpending">₹0.00</h2>
-                <p class="summary-description">Across all your expenses</p>
-            </div>
+                <p class="summary-description">All recorded transactions</p>
+            </article>
 
-            <div class="summary-card">
+            <article class="summary-card accent-emerald">
                 <p class="summary-label">This Month</p>
                 <h2 id="monthlySpending">₹0.00</h2>
-                <p class="summary-description">Spending in the current month</p>
-            </div>
+                <p class="summary-description">Current calendar month</p>
+            </article>
 
+            <article class="summary-card accent-amber">
+                <p class="summary-label">Top Category</p>
+                <h2 id="topCategory">—</h2>
+                <p id="summaryTransactionCount" class="summary-description">0 transactions</p>
+            </article>
         </section>
 
-
-        <!-- Add / Edit Expense -->
-        <section class="panel expense-form">
-
-            <div class="panel-heading">
-                <div>
-                    <h2 id="formHeading">Add Expense</h2>
-                    <p>Record a new transaction.</p>
-                </div>
-            </div>
-
-            <input id="editId" type="hidden">
-
-            <form id="expenseForm">
-
-                <div class="form-group">
-
-                    <div class="input-group">
-                        <label for="title">Expense title *</label>
-                        <input
-                            id="title"
-                            type="text"
-                            placeholder="e.g. Lunch"
-                            maxlength="100"
-                            required
-                        >
+        <!-- Form + Category Breakdown Grid -->
+        <section class="workspace-grid">
+            <section class="panel expense-form">
+                <div class="panel-heading">
+                    <div>
+                        <h2 id="formHeading">Add Expense</h2>
+                        <p id="formSubheading">Record a new transaction.</p>
                     </div>
-
-                    <div class="input-group">
-                        <label for="amount">Amount (₹) *</label>
-                        <input
-                            id="amount"
-                            type="number"
-                            placeholder="e.g. 250"
-                            min="0.01"
-                            step="0.01"
-                            required
-                        >
-                    </div>
-
-                    <div class="input-group">
-                        <label for="category">Category *</label>
-                        <input
-                            id="category"
-                            type="text"
-                            placeholder="e.g. Food"
-                            maxlength="50"
-                            required
-                        >
-                    </div>
-
-                    <div class="input-group">
-                        <label for="date">Date *</label>
-                        <input
-                            id="date"
-                            type="date"
-                            required
-                        >
-                    </div>
-
-                    <div class="input-group full-width">
-                        <label for="description">Description</label>
-                        <input
-                            id="description"
-                            type="text"
-                            placeholder="Optional details"
-                            maxlength="500"
-                        >
-                    </div>
-
                 </div>
 
-                <div class="form-actions">
-                    <button id="addButton" type="submit" class="primary-button">
-                        Add Expense
-                    </button>
+                <div id="formMessage" class="inline-alert hidden" role="alert"></div>
+                <input id="editId" type="hidden">
 
-                    <button
-                        id="clearButton"
-                        type="button"
-                        class="secondary-button"
-                    >
-                        Clear
-                    </button>
+                <form id="expenseForm" novalidate>
+                    <div class="form-group">
+                        <div class="input-group">
+                            <label for="title">Title *</label>
+                            <input
+                                id="title"
+                                type="text"
+                                placeholder="e.g. Team Lunch"
+                                maxlength="100"
+                                required
+                            >
+                        </div>
+
+                        <div class="input-group">
+                            <label for="amount">Amount (₹) *</label>
+                            <input
+                                id="amount"
+                                type="number"
+                                placeholder="e.g. 250.00"
+                                min="0.01"
+                                step="0.01"
+                                required
+                            >
+                        </div>
+
+                        <div class="input-group">
+                            <label for="category">Category *</label>
+                            <input
+                                id="category"
+                                type="text"
+                                list="categorySuggestions"
+                                placeholder="e.g. Food"
+                                maxlength="50"
+                                required
+                            >
+                            <datalist id="categorySuggestions">
+                                <option value="Food"></option>
+                                <option value="Transport"></option>
+                                <option value="Shopping"></option>
+                                <option value="Utilities"></option>
+                                <option value="Entertainment"></option>
+                                <option value="Health"></option>
+                                <option value="Rent"></option>
+                                <option value="Travel"></option>
+                            </datalist>
+                        </div>
+
+                        <div class="input-group">
+                            <label for="date">Date *</label>
+                            <input id="date" type="date" required>
+                        </div>
+
+                        <div class="input-group full-width">
+                            <label for="description">Description</label>
+                            <input
+                                id="description"
+                                type="text"
+                                placeholder="Optional note or merchant"
+                                maxlength="500"
+                            >
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button id="addButton" type="submit" class="primary-button">
+                            Add Expense
+                        </button>
+                        <button id="clearButton" type="button" class="secondary-button">
+                            Clear
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="panel analytics-panel">
+                <div class="panel-heading">
+                    <div>
+                        <h2>Category Breakdown</h2>
+                        <p>Aggregated directly in PostgreSQL</p>
+                    </div>
                 </div>
 
-            </form>
-
+                <div class="chart-wrapper">
+                    <canvas id="categoryChart" aria-label="Category spending chart"></canvas>
+                </div>
+                <div id="categoryBreakdown" class="breakdown-list">
+                    <p class="empty-state">No spending data yet.</p>
+                </div>
+            </section>
         </section>
 
-
-        <!-- Expense List -->
+        <!-- Filtered & Paginated Transactions -->
         <section class="panel expense-list">
-
             <div class="panel-heading list-heading">
                 <div>
-                    <h2>My Expenses</h2>
+                    <h2>Transactions</h2>
                     <p id="expenseCount">Loading expenses...</p>
                 </div>
 
-                <button
-                    type="button"
-                    id="refreshButton"
-                    class="secondary-button"
-                >
+                <button type="button" id="refreshButton" class="secondary-button">
                     Refresh
                 </button>
             </div>
 
-
-            <!-- Filters -->
-            <div class="filters">
+            <form id="filterForm" class="filters">
+                <div class="input-group">
+                    <label for="searchInput">Search</label>
+                    <input
+                        type="search"
+                        id="searchInput"
+                        placeholder="Title or description..."
+                    >
+                </div>
 
                 <div class="input-group">
                     <label for="categoryFilter">Category</label>
-
                     <select id="categoryFilter">
                         <option value="">All Categories</option>
                     </select>
                 </div>
 
                 <div class="input-group">
-                    <label for="startDate">From date</label>
+                    <label for="startDate">From</label>
                     <input type="date" id="startDate">
                 </div>
 
                 <div class="input-group">
-                    <label for="endDate">To date</label>
+                    <label for="endDate">To</label>
                     <input type="date" id="endDate">
                 </div>
 
-                <div class="filter-actions">
-                    <button
-                        type="button"
-                        id="applyFiltersButton"
-                        class="primary-button"
-                    >
-                        Apply Filters
-                    </button>
+                <div class="input-group">
+                    <label for="sortSelect">Sort by</label>
+                    <select id="sortSelect">
+                        <option value="date:desc">Date (Newest)</option>
+                        <option value="date:asc">Date (Oldest)</option>
+                        <option value="amount:desc">Amount (High → Low)</option>
+                        <option value="amount:asc">Amount (Low → High)</option>
+                        <option value="title:asc">Title (A → Z)</option>
+                    </select>
+                </div>
 
-                    <button
-                        type="button"
-                        id="resetFiltersButton"
-                        class="secondary-button"
-                    >
+                <div class="filter-actions">
+                    <button type="submit" id="applyFiltersButton" class="primary-button">
+                        Apply
+                    </button>
+                    <button type="button" id="resetFiltersButton" class="secondary-button">
                         Reset
                     </button>
                 </div>
+            </form>
 
+            <div id="expenses" class="expense-grid" aria-live="polite">
+                <p class="empty-state">Loading expenses...</p>
             </div>
 
+            <div class="pagination-bar">
+                <div class="pagination-meta">
+                    <span id="paginationInfo">Page 1</span>
+                    <label class="page-size-label">
+                        Per page
+                        <select id="pageSizeSelect">
+                            <option value="10" selected>10</option>
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                        </select>
+                    </label>
+                </div>
 
-            <!-- Expenses rendered by JavaScript -->
-            <div id="expenses" aria-live="polite">
-                <p>Loading expenses...</p>
+                <div class="pagination-controls">
+                    <button type="button" id="prevPageButton" class="secondary-button" disabled>
+                        Previous
+                    </button>
+                    <button type="button" id="nextPageButton" class="secondary-button" disabled>
+                        Next
+                    </button>
+                </div>
             </div>
-
         </section>
-
     </main>
 
+    <!-- Delete Confirmation Modal -->
+    <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+        <div class="modal-card">
+            <h3 id="deleteModalTitle">Delete expense?</h3>
+            <p id="deleteModalMessage">This action cannot be undone.</p>
+            <div class="modal-actions">
+                <button type="button" id="cancelDeleteButton" class="secondary-button">
+                    Cancel
+                </button>
+                <button type="button" id="confirmDeleteButton" class="danger-button">
+                    Delete
+                </button>
+            </div>
+        </div>
+    </div>
 
-    <!-- Redirect if no token exists -->
-    <script>
-        if (!localStorage.getItem("token")) {
-            window.location.replace("login.html");
-        }
-    </script>
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <script src="script.js"></script>
-
 </body>
 </html>
