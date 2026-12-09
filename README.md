@@ -1,277 +1,208 @@
+<div align="center">
+
 # 💰 Expense Tracker
 
-A full-stack expense management application built using FastAPI, PostgreSQL, SQLAlchemy, and JavaScript. It allows users to securely manage personal expenses, track spending, and filter transactions by category and date.
+**Full-stack, multi-tenant personal finance & analytics platform built with FastAPI, PostgreSQL, SQLAlchemy, and Docker.**
 
-## ✨ Features
+[![CI](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?style=flat&logo=render&logoColor=white)](https://expense-tracker-86mh.onrender.com)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.141-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat&logo=docker&logoColor=white)](Dockerfile)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-### 🔐 Authentication and Security
-- User registration and login
-- JWT-based authentication
-- Secure password hashing using Argon2
-- User-specific expense access
+[**Try Live App →**](https://expense-tracker-86mh.onrender.com) · [**Interactive Swagger API Docs →**](https://expense-tracker-86mh.onrender.com/docs) · [**Health Probe →**](https://expense-tracker-86mh.onrender.com/health)
 
-### 💸 Expense Management
-- Add new expenses
-- View all expenses
-- Edit existing expenses
-- Delete expenses
-- Store expense details such as title, amount, category, date, and description
+</div>
 
-### 📊 Spending Insights
-- View total spending
-- View current month's spending
-- Filter expenses by category
-- Filter expenses by date range
-- Automatically update spending summaries when expenses are added, edited, or deleted
+> [!NOTE]
+> Hosted on Render's free tier—if the instance has spun down after inactivity, the first request may take ~50 seconds to cold-start. You can test the dashboard quickly by registering an account and importing [`docs/sample_expenses.csv`](docs/sample_expenses.csv).
+
+---
+
+## ✨ What This Project Does
+
+- **Secure Multi-Tenant Auth:** Argon2 password hashing (`pwdlib`), stateless HS256 JWT tokens (`PyJWT`), strict Pydantic v2 validation (`EmailStr`, password bounds), and atomic `IntegrityError` handling for concurrent duplicate signups.
+- **Server-Side Expense Explorer:** Full CRUD + `PATCH` partial updates (`exclude_unset=True`), plus SQL-backed filtering (`category`, `start_date`, `end_date`), case-insensitive `search`, sorting, and `limit`/`offset` pagination.
+- **Real-Time SQL Analytics Dashboard:** PostgreSQL `SUM`, `COUNT`, and `GROUP BY` aggregations feeding KPI cards, Chart.js category doughnut visualizations, and proportional progress bars.
+- **Monthly Category Budgets & Alerts:** Idempotent budget upserts (`PUT /budgets`) joined via `LEFT OUTER JOIN` against monthly expenses to compute remaining allowance, `% used`, and `ok` / `warning` (≥ 80%) / `over_budget` flags.
+- **Streaming CSV Export & Atomic Bulk Import:** Memory-safe `StreamingResponse` generator export (`.yield_per(200)`) with spreadsheet formula-injection sanitization, paired with transactional bulk CSV import (`2 MB` / `1,000`-row cap, row-level `422` validation errors).
+- **Production DevOps:** Same-origin static frontend serving (`/app`), non-root `Dockerfile`, `docker-compose.yml` with healthchecks, and GitHub Actions CI running `ruff`, `alembic upgrade head`, and `34` `pytest` tests (`97%` coverage).
+
+---
+
+## 🏗️ System Architecture
+
+```mermaid
+flowchart TB
+    User["Browser UI (/app)"] -->|"HTTP / JSON + Bearer JWT"| Main["FastAPI App (backend/main.py)"]
+    Main -->|"StaticFiles (/app)"| User
+
+    subgraph Backend ["FastAPI Layered Backend"]
+        Main --> Routers["Routers (health, auth, expenses, budgets)"]
+        Routers -->|"Pydantic v2 Validation"| Schemas["Schemas (schemas.py)"]
+        Routers -->|"Depends(get_current_user)"| Security["Security (core/security.py)"]
+        Routers -->|"Domain Calls"| Services["Services (auth, expense, budget)"]
+        Config["Settings (core/config.py)"] --> Main
+        Config --> Security
+        Config --> DB["Session Manager (database.py)"]
+    end
+
+    Services --> Models["SQLAlchemy ORM (models.py)"]
+    Security --> Models
+    Models --> Postgres[("PostgreSQL 16")]
+    DB --> Postgres
+    Alembic["Alembic Migrations"] -->|"Versioned Schema & Indexes"| Postgres
+```
+
+---
+
+## 🧠 Engineering Decisions & Trade-offs
+
+| Decision | Why It Matters |
+|---|---|
+| **`Decimal` + `Numeric(10, 2)` over `float`** | Prevents binary floating-point rounding drift in financial totals and budget threshold comparisons. |
+| **Composite B-Tree Indexes `(user_id, date)` & `(user_id, category)`** | Matches multi-tenant query patterns (`WHERE user_id = ? AND ... ORDER BY date DESC`) under the leftmost-prefix rule. |
+| **Row-Scoped Queries Returning `404` (Not `403`)** | Filters every read/write by `id` **and** `current_user.id` at the SQL level so callers cannot enumerate other users' IDs (anti-IDOR). |
+| **`LEFT OUTER JOIN` Grouped Subquery for Budgets** | Computes actual vs. budgeted spend in one SQL query while preserving categories with `₹0.00` spent. |
+| **`StreamingResponse` + Formula Escaping on CSV** | Streams chunks via `.yield_per(200)` ($O(1)$ server RAM) and prefixes `'=` / `'+'` / `'-'` / `'@'` cells to neutralize CSV formula injection. |
+| **Atomic CSV Import (`db.add_all` + rollback on any error)** | Validates all rows before writing so failed uploads never leave partial duplicate records. |
+| **Thin Routers + HTTP-Free Services** | Decouples business rules and SQL queries from FastAPI (`HTTPException`), making services reusable and easy to test. |
+
+---
 
 ## 🛠️ Tech Stack
 
-| Technology | Purpose |
+| Layer | Technologies |
 |---|---|
-| Python | Backend programming |
-| FastAPI | REST API development |
-| PostgreSQL | Relational database |
-| SQLAlchemy | Database ORM |
-| Alembic | Database migrations |
-| HTML | Frontend structure |
-| CSS | Frontend styling |
-| JavaScript | Frontend functionality and API integration |
-| JWT | Authentication |
-| Argon2 | Password hashing |
-| Git and GitHub | Version control |
+| **Backend** | Python 3.12, FastAPI, Pydantic v2, `pydantic-settings`, Uvicorn |
+| **Database** | PostgreSQL 16, SQLAlchemy 2.0, `psycopg` 3, Alembic |
+| **Auth & Security** | Argon2 (`pwdlib`), PyJWT (`HS256`) |
+| **Frontend** | HTML5, CSS3, Vanilla JavaScript, Chart.js |
+| **Testing & Lint** | `pytest`, `pytest-cov`, FastAPI `TestClient` (`httpx`), `ruff` |
+| **Infrastructure** | Docker, Docker Compose, GitHub Actions, Render (`render.yaml`) |
 
-## 🏗️ Architecture
-
-```text
-             Frontend
-       HTML + CSS + JavaScript
-                 |
-                 | HTTP Requests / JSON
-                 |
-                 v
-              FastAPI
-           Python Backend
-                 |
-                 | SQLAlchemy ORM
-                 |
-                 v
-             PostgreSQL
-              Database
-```
-
-The frontend communicates with the FastAPI backend through HTTP requests. The backend handles authentication, validation, and expense operations, while PostgreSQL stores user and expense information.
-
-SQLAlchemy is used to interact with the database, and Alembic manages database schema migrations.
+---
 
 ## 📁 Project Structure
 
 ```text
 expense-tracker/
+├── .github/
+│   ├── workflows/ci.yml        # Ruff lint + Alembic upgrade + pytest w/ Postgres service
+│   └── pull_request_template.md
+├── alembic/
+│   ├── env.py
+│   └── versions/               # Versioned schema, FK, composite index & budget migrations
 ├── backend/
-│   ├── __init__.py
-│   ├── main.py
+│   ├── core/
+│   │   ├── config.py           # Fail-fast BaseSettings & managed Postgres URL normalizer
+│   │   └── security.py         # Argon2 hashing, JWT minting & verification
+│   ├── routers/
+│   │   ├── auth.py             # /register, /login
+│   │   ├── budgets.py          # /budgets CRUD & monthly status
+│   │   ├── expenses.py         # /expenses CRUD, summary, CSV export/import
+│   │   └── health.py           # / (browser redirect) and /health (SELECT 1 probe)
+│   ├── services/
+│   │   ├── auth_service.py     # Registration (IntegrityError race guard) & login
+│   │   ├── budget_service.py   # Upsert & LEFT OUTER JOIN spend-vs-budget status
+│   │   └── expense_service.py  # Filtered pagination, SQL summary, CSV streaming/import
 │   ├── database.py
-│   ├── models.py
-│   ├── schemas.py
-│   └── security.py
+│   ├── main.py                 # App wiring, CORS, static UI mount (/app)
+│   ├── models.py               # User, Expense, Budget + composite indexes
+│   └── schemas.py              # Pydantic v2 request/response contracts
+├── docs/
+│   └── sample_expenses.csv     # Ready-to-import sample transactions
 ├── frontend/
 │   ├── index.html
 │   ├── login.html
 │   ├── register.html
 │   ├── script.js
 │   └── style.css
-├── alembic/
-│   ├── env.py
-│   └── versions/
-├── alembic.ini
+├── tests/                      # 34 integration & security tests (97% backend coverage)
+├── Dockerfile
+├── docker-compose.yml
+├── LICENSE
+├── pyproject.toml
+├── render.yaml
 ├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
+└── requirements-dev.txt
 ```
 
-## ⚙️ Prerequisites
+---
 
-Before running the application, make sure you have installed:
+## 🚀 Getting Started
 
-- Python
-- PostgreSQL
-- Git
-- Visual Studio Code
-- Live Server extension for VS Code
-
-## 🚀 Installation and Setup
-
-### 1. Clone the repository
+### Option 1: Docker Compose (Recommended)
+Boots PostgreSQL 16, applies Alembic migrations automatically, and starts the full-stack app:
 
 ```bash
 git clone https://github.com/ritesh44444/expense-tracker.git
 cd expense-tracker
+docker compose up --build
 ```
 
-### 2. Create a virtual environment
+Open **http://127.0.0.1:8000** (redirects to `/app/login.html`) or Swagger docs at **http://127.0.0.1:8000/docs**.
 
-On macOS or Linux:
-
-```bash
-python3 -m venv .venv
-```
-
-Activate it:
+### Option 2: Local Python Environment
+Requires Python 3.12+ and PostgreSQL.
 
 ```bash
+git clone https://github.com/ritesh44444/expense-tracker.git
+cd expense-tracker
+
+python3.12 -m venv .venv
 source .venv/bin/activate
-```
+pip install -r requirements-dev.txt
 
-### 3. Install dependencies
+cp .env.example .env   # Fill in DATABASE_URL, TEST_DATABASE_URL, SECRET_KEY
+createdb expense_tracker
+createdb expense_tracker_test
 
-```bash
-python -m pip install -r requirements.txt
-```
-
-### 4. Configure environment variables
-
-Create a `.env` file in the root directory of the project.
-
-Add the following variables:
-
-```env
-DATABASE_URL=postgresql+psycopg://YOUR_USERNAME:YOUR_PASSWORD@localhost:5432/expense_tracker
-SECRET_KEY=YOUR_LONG_RANDOM_SECRET
-```
-
-Replace the placeholders with your PostgreSQL credentials and a securely generated secret key.
-
-**Important:** Never commit your actual `.env` file or expose your secret key on GitHub.
-
-The `.env.example` file provides a template without containing real credentials.
-
-### 5. Create the PostgreSQL database
-
-Start PostgreSQL and create a database named:
-
-```text
-expense_tracker
-```
-
-Ensure that your database username and credentials match the `DATABASE_URL` in your `.env` file.
-
-### 6. Apply database migrations
-
-From the project root, run:
-
-```bash
 alembic upgrade head
-```
-
-This applies the existing database migrations and brings the database schema up to the latest revision.
-
-### 7. Start the backend
-
-Run the following command from the project root:
-
-```bash
 uvicorn backend.main:app --reload
 ```
 
-The backend will be available at:
-
-http://127.0.0.1:8000
-
-Interactive API documentation is available at:
-
-http://127.0.0.1:8000/docs
-
-### 8. Start the frontend
-
-Open the `frontend` folder in Visual Studio Code.
-
-Use the Live Server extension to launch `login.html` or `index.html`.
-
-Ensure that the frontend's API URL in `script.js` matches the address where the backend is running. The backend's CORS configuration must also allow the frontend's origin.
-
-## 🔌 API Endpoints
-
-The application provides the following API endpoints:
-
-| HTTP Method | Endpoint | Description | Authentication |
-|---|---|---|---|
-| POST | `/register` | Register a new user | Not required |
-| POST | `/login` | Authenticate a user and obtain a JWT | Not required |
-| GET | `/expenses` | Retrieve the user's expenses | Required |
-| GET | `/expenses/{expense_id}` | Retrieve a specific expense | Required |
-| POST | `/expenses` | Create a new expense | Required |
-| PUT | `/expenses/{expense_id}` | Update an existing expense | Required |
-| DELETE | `/expenses/{expense_id}` | Delete an expense | Required |
-
-Protected expense endpoints require a valid JWT access token.
-
-You can explore and test these endpoints using the interactive Swagger UI at `/docs`.
-
-## 🔐 Security
-
-Security features implemented in the application include:
-
-- Password hashing using Argon2
-- JWT-based authentication
-- Protected expense endpoints
-- User-specific expense queries
-- Environment variables for sensitive configuration
-- Git exclusions for `.env` and the virtual environment
-
-Each authenticated user can access only their own expenses through the protected API.
-
-## 🧪 Testing
-
-The following workflows have been manually tested:
-
-- User registration and login
-- Rejection of invalid login credentials
-- Adding new expenses
-- Editing existing expenses
-- Deleting expenses
-- Validation of expense inputs
-- Automatic updating of spending summaries
-- Category filtering
-- Date-range filtering
-- Isolation of expenses between different users
-
-## 📚 Key Concepts Demonstrated
-
-This project demonstrates practical experience with:
-
-- REST API development
-- Full CRUD operations
-- Authentication and authorization
-- JWT access tokens
-- Password hashing
-- Relational database design
-- SQLAlchemy ORM
-- Database migrations using Alembic
-- Frontend-to-backend communication
-- HTTP requests and JSON
-- Environment variable management
-- Git and GitHub version control
-
-## 🔮 Future Improvements
-
-Potential improvements include:
-
-- Deploying the application online
-- Adding spending charts and visualizations
-- Implementing pagination and sorting
-- Introducing monthly budgets
-- Adding automated backend tests
-- Improving mobile responsiveness
-
-## 👨‍💻 Author
-
-**Ritesh Shaw**
-
-GitHub: [ritesh44444](https://github.com/ritesh44444)
-
-Project Repository: [Expense Tracker](https://github.com/ritesh44444/expense-tracker)
+Open **http://127.0.0.1:8000/app/login.html** in your browser.
 
 ---
 
-Built to practice full-stack development, backend engineering, database integration, authentication, and frontend development.
+## 🔌 API Reference
+
+| Method | Endpoint | Description | Auth |
+|---|---|---|---|
+| `GET` | `/health` | Readiness probe (`SELECT 1` against Postgres) | Public |
+| `POST` | `/register` | Register a new user account | Public |
+| `POST` | `/login` | Authenticate user and issue Bearer JWT | Public |
+| `GET` | `/expenses` | Filter, search, sort, and paginate expenses | Bearer JWT |
+| `GET` | `/expenses/summary` | SQL-aggregated total, monthly & category breakdown | Bearer JWT |
+| `GET` | `/expenses/export` | Stream filtered expenses as `expenses.csv` | Bearer JWT |
+| `POST` | `/expenses/import` | Atomic bulk CSV import with row validation | Bearer JWT |
+| `GET` | `/expenses/{id}` | Fetch a single expense (owner-scoped) | Bearer JWT |
+| `POST` | `/expenses` | Create a new expense | Bearer JWT |
+| `PUT` | `/expenses/{id}` | Replace an expense | Bearer JWT |
+| `PATCH` | `/expenses/{id}` | Partially update an expense | Bearer JWT |
+| `DELETE` | `/expenses/{id}` | Delete an expense | Bearer JWT |
+| `PUT` | `/budgets` | Create or update a monthly category budget | Bearer JWT |
+| `GET` | `/budgets` | Monthly budgets paired with actual spend & status | Bearer JWT |
+| `DELETE` | `/budgets/{id}` | Delete a budget | Bearer JWT |
+
+---
+
+## 🧪 Testing & CI
+
+Tests run against a dedicated PostgreSQL test database (`TEST_DATABASE_URL`) via FastAPI `app.dependency_overrides[get_db]`, covering auth flows, JWT validation, signup race conditions, cross-user IDOR isolation (`404`), pagination/filtering, SQL aggregations, monthly budgets, CSV formula sanitization, atomic CSV rollback, and `/health` failure handling.
+
+```bash
+ruff check .
+pytest --cov=backend --cov-report=term-missing -v
+```
+
+**Latest run:** `34 passed`, `97%` backend statement coverage, `0` Ruff lint errors. GitHub Actions runs `ruff check .`, `alembic upgrade head`, and `pytest` on every push and pull request.
+
+---
+
+## 👨‍💻 Author
+
+**Ritesh Shaw** · [GitHub](https://github.com/ritesh44444) · [Live Demo](https://expense-tracker-86mh.onrender.com)
