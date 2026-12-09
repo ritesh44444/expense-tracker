@@ -8,6 +8,7 @@ from sqlalchemy import (
     MetaData,
     Numeric,
     String,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -53,6 +54,32 @@ class Expense(Base):
         String(500),
         nullable=True,
     )
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime,
+        server_default=func.now(),
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+    )
+
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "category",
+            "month",
+            name="uq_budgets_user_category_month",
+        ),
+        Index("ix_budgets_user_id_month", "user_id", "month"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(50))
+    month: Mapped[str] = mapped_column(String(7))
+    limit_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     created_at: Mapped[DateTime] = mapped_column(
         DateTime,
         server_default=func.now(),

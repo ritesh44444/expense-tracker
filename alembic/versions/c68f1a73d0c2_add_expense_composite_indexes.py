@@ -8,8 +8,6 @@ Create Date: 2026-12-08 23:10:52.417336
 from typing import Sequence, Union
 
 from alembic import op
-import sqlalchemy as sa
-
 
 # revision identifiers, used by Alembic.
 revision: str = 'c68f1a73d0c2'

@@ -1,7 +1,10 @@
+import csv
+import io
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Iterator, Literal
 
+from pydantic import ValidationError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -15,6 +18,12 @@ SORT_COLUMNS = {
     "title": Expense.title,
 }
 
+CSV_HEADERS = ["title", "amount", "category", "date", "description"]
+REQUIRED_CSV_COLUMNS = {"title", "amount", "category", "date"}
+MAX_CSV_BYTES = 2 * 1024 * 1024
+MAX_CSV_ROWS = 1000
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
 
 class ExpenseNotFoundError(Exception):
     """Raised when an expense does not exist or belongs to a different user."""
@@ -22,6 +31,18 @@ class ExpenseNotFoundError(Exception):
 
 class InvalidDateRangeError(Exception):
     """Raised when start_date is after end_date."""
+
+
+class CsvImportError(Exception):
+    """Raised when an uploaded CSV file cannot be parsed or exceeds limits."""
+
+
+class CsvValidationError(Exception):
+    """Raised when one or more CSV rows fail Pydantic validation."""
+
+    def __init__(self, errors: list[dict]):
+        super().__init__("CSV validation failed")
+        self.errors = errors
 
 
 def _validate_date_range(start_date: date | None, end_date: date | None) -> None:
@@ -72,6 +93,14 @@ def _get_user_expense_or_raise(
     return expense
 
 
+def _sanitize_csv_cell(value: object) -> str:
+    """Neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`, tabs)."""
+    text = "" if value is None else str(value)
+    if text.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
+
+
 def list_expenses(
     db: Session,
     user_id: int,
@@ -111,6 +140,127 @@ def list_expenses(
         "limit": limit,
         "offset": offset,
     }
+
+
+def iter_expenses_csv(
+    db: Session,
+    user_id: int,
+    *,
+    category: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = None,
+) -> Iterator[str]:
+    """Build a streaming CSV generator for filtered user expenses."""
+    filters = _build_expense_filters(
+        user_id,
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+    )
+
+    def _generate() -> Iterator[str]:
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(CSV_HEADERS)
+        yield buffer.getvalue()
+        buffer.seek(0)
+        buffer.truncate(0)
+
+        query = (
+            db.query(Expense)
+            .filter(*filters)
+            .order_by(Expense.date.desc(), Expense.id.desc())
+            .yield_per(200)
+        )
+        for expense in query:
+            writer.writerow(
+                [
+                    _sanitize_csv_cell(expense.title),
+                    f"{expense.amount:.2f}",
+                    _sanitize_csv_cell(expense.category),
+                    expense.date.isoformat(),
+                    _sanitize_csv_cell(expense.description),
+                ]
+            )
+            yield buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+
+    return _generate()
+
+
+def import_expenses_csv(db: Session, user_id: int, raw_bytes: bytes) -> int:
+    """Validate every CSV row and insert all expenses in one atomic transaction."""
+    if len(raw_bytes) > MAX_CSV_BYTES:
+        raise CsvImportError("CSV file exceeds 2 MB limit")
+
+    try:
+        decoded = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise CsvImportError("File must be a UTF-8 encoded CSV") from exc
+
+    reader = csv.DictReader(io.StringIO(decoded))
+    if not reader.fieldnames:
+        raise CsvImportError("CSV file is empty or missing headers")
+
+    normalized_fields = {name.strip() for name in reader.fieldnames if name}
+    missing = sorted(REQUIRED_CSV_COLUMNS - normalized_fields)
+    if missing:
+        raise CsvImportError(
+            f"Missing required CSV columns: {', '.join(missing)}"
+        )
+
+    records: list[Expense] = []
+    errors: list[dict] = []
+
+    for row_num, raw_row in enumerate(reader, start=2):
+        if row_num - 1 > MAX_CSV_ROWS:
+            raise CsvImportError(
+                f"CSV exceeds maximum of {MAX_CSV_ROWS} rows per import"
+            )
+
+        cleaned = {
+            (k.strip() if k else k): (v.strip() if isinstance(v, str) else v)
+            for k, v in raw_row.items()
+        }
+        payload = {
+            "title": cleaned.get("title") or "",
+            "amount": cleaned.get("amount"),
+            "category": cleaned.get("category") or "",
+            "date": cleaned.get("date"),
+            "description": cleaned.get("description") or None,
+        }
+        try:
+            validated = ExpenseCreate.model_validate(payload)
+        except ValidationError as exc:
+            first_err = exc.errors()[0]
+            loc = ".".join(str(part) for part in first_err.get("loc", []))
+            msg = first_err.get("msg", "Invalid value")
+            errors.append({"row": row_num, "error": f"{loc}: {msg}"})
+            continue
+
+        records.append(
+            Expense(
+                title=validated.title,
+                amount=validated.amount,
+                category=validated.category,
+                date=validated.date,
+                description=validated.description,
+                user_id=user_id,
+            )
+        )
+
+    if errors:
+        raise CsvValidationError(errors)
+
+    if not records:
+        raise CsvImportError("CSV file contains no expense rows")
+
+    db.add_all(records)
+    db.commit()
+    return len(records)
 
 
 def get_expense_summary(
@@ -156,7 +306,9 @@ def get_expense_summary(
     category_rows = (
         db.query(
             Expense.category,
-            func.coalesce(func.sum(Expense.amount), Decimal("0.00")).label("total"),
+            func.coalesce(func.sum(Expense.amount), Decimal("0.00")).label(
+                "total"
+            ),
             func.count(Expense.id).label("count"),
         )
         .filter(*filters)

@@ -1,5 +1,7 @@
 const API_URL =
-    window.location.port === "8000" ? "" : "http://127.0.0.1:8000";
+    window.location.port === "5500" || window.location.protocol === "file:"
+        ? "http://127.0.0.1:8000"
+        : "";
 
 const CATEGORY_PALETTE = [
     "#4f46e5",
@@ -399,7 +401,7 @@ async function loadExpenses() {
 
 async function refreshDashboard() {
     try {
-        await Promise.all([loadSummary(), loadExpenses()]);
+        await Promise.all([loadSummary(), loadExpenses(), loadBudgets()]);
     } catch (error) {
         console.error(error);
         showToast(error.message || "Unable to refresh dashboard.", "error");
@@ -707,6 +709,242 @@ async function confirmDeleteExpense() {
 }
 
 // =========================
+// BUDGETS
+// =========================
+
+function currentYearMonth() {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    return `${yyyy}-${mm}`;
+}
+
+async function loadBudgets() {
+    const monthInput = document.getElementById("budgetMonth");
+    const container = document.getElementById("budgetsList");
+    if (!monthInput || !container) return;
+
+    if (!monthInput.value) {
+        monthInput.value = currentYearMonth();
+    }
+
+    const response = await apiRequest(
+        `/budgets?month=${encodeURIComponent(monthInput.value)}`
+    );
+    if (!response.ok) {
+        throw new Error("Failed to load budgets.");
+    }
+    const data = await response.json();
+    renderBudgets(data.items);
+}
+
+function renderBudgets(items) {
+    const container = document.getElementById("budgetsList");
+    if (!container) return;
+    container.replaceChildren();
+
+    if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state full-width";
+        empty.textContent = "No budgets set for this month.";
+        container.appendChild(empty);
+        return;
+    }
+
+    const statusLabels = {
+        ok: "On Track",
+        warning: "Near Limit",
+        over_budget: "Over Budget",
+    };
+
+    items.forEach((item) => {
+        const card = document.createElement("article");
+        card.className = "budget-card";
+
+        const top = document.createElement("div");
+        top.className = "budget-card-top";
+
+        const name = document.createElement("strong");
+        name.textContent = item.category;
+
+        const actions = document.createElement("div");
+        actions.className = "budget-card-actions";
+
+        const badge = document.createElement("span");
+        badge.className = `budget-badge ${item.status}`;
+        badge.textContent = `${statusLabels[item.status] || item.status} (${item.percent_used}%)`;
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "delete-button";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.addEventListener("click", () => deleteBudget(item.id));
+
+        actions.append(badge, deleteBtn);
+        top.append(name, actions);
+
+        const numbers = document.createElement("div");
+        numbers.className = "budget-numbers";
+
+        const spentEl = document.createElement("span");
+        spentEl.textContent = `Spent: ${formatCurrency(item.spent_amount)} / ${formatCurrency(item.limit_amount)}`;
+
+        const remaining = Number(item.remaining_amount);
+        const remEl = document.createElement("span");
+        remEl.textContent =
+            remaining >= 0
+                ? `${formatCurrency(remaining)} left`
+                : `${formatCurrency(Math.abs(remaining))} over`;
+
+        numbers.append(spentEl, remEl);
+
+        const track = document.createElement("div");
+        track.className = "breakdown-track";
+
+        const fill = document.createElement("div");
+        fill.className = `breakdown-fill budget-fill ${item.status}`;
+        fill.style.width = `${Math.min(100, item.percent_used)}%`;
+
+        track.appendChild(fill);
+        card.append(top, numbers, track);
+        container.appendChild(card);
+    });
+}
+
+async function handleBudgetSubmit(event) {
+    event.preventDefault();
+    setInlineMessage("budgetMessage", "");
+
+    const category = document.getElementById("budgetCategory").value.trim();
+    const limitRaw = document.getElementById("budgetLimit").value;
+    const month = document.getElementById("budgetMonth").value || currentYearMonth();
+    const button = document.getElementById("saveBudgetButton");
+
+    if (!category || !limitRaw) {
+        setInlineMessage("budgetMessage", "Please enter a category and limit.");
+        return;
+    }
+
+    const limitAmount = Number(limitRaw);
+    if (!Number.isFinite(limitAmount) || limitAmount <= 0) {
+        setInlineMessage("budgetMessage", "Limit must be greater than zero.");
+        return;
+    }
+
+    setButtonLoading(button, true, "Saving...", "Save Budget");
+    try {
+        const response = await apiRequest("/budgets", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                category,
+                month,
+                limit_amount: limitAmount.toFixed(2),
+            }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            const detail = Array.isArray(data.detail)
+                ? data.detail[0]?.msg
+                : data.detail;
+            setInlineMessage("budgetMessage", detail || "Failed to save budget.");
+            return;
+        }
+
+        document.getElementById("budgetForm").reset();
+        showToast(`Budget saved for ${category}.`, "success");
+        await loadBudgets();
+    } catch (error) {
+        setInlineMessage("budgetMessage", error.message || "Unable to save budget.");
+    } finally {
+        setButtonLoading(button, false, "Saving...", "Save Budget");
+    }
+}
+
+async function deleteBudget(budgetId) {
+    try {
+        const response = await apiRequest(`/budgets/${budgetId}`, {
+            method: "DELETE",
+        });
+        if (!response.ok) {
+            showToast("Failed to delete budget.", "error");
+            return;
+        }
+        showToast("Budget deleted.", "success");
+        await loadBudgets();
+    } catch (error) {
+        showToast(error.message || "Could not delete budget.", "error");
+    }
+}
+
+// =========================
+// CSV EXPORT & IMPORT
+// =========================
+
+async function handleExportCsv() {
+    const params = new URLSearchParams();
+    if (queryState.category) params.set("category", queryState.category);
+    if (queryState.start_date) params.set("start_date", queryState.start_date);
+    if (queryState.end_date) params.set("end_date", queryState.end_date);
+    if (queryState.search) params.set("search", queryState.search);
+
+    const qs = params.toString();
+    const path = qs ? `/expenses/export?${qs}` : "/expenses/export";
+
+    try {
+        const response = await apiRequest(path);
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            showToast(err.detail || "Export failed.", "error");
+            return;
+        }
+
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "expenses.csv";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        showToast("CSV exported.", "success");
+    } catch (error) {
+        showToast(error.message || "Export failed.", "error");
+    }
+}
+
+async function handleImportCsvChange(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+        const response = await apiRequest("/expenses/import", {
+            method: "POST",
+            body: formData,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const firstRowErr = data.detail?.errors?.[0];
+            const msg = firstRowErr
+                ? `Row ${firstRowErr.row}: ${firstRowErr.error}`
+                : data.detail?.message || data.detail || "CSV import failed.";
+            showToast(msg, "error");
+            return;
+        }
+
+        showToast(`Imported ${data.imported_count} expense(s).`, "success");
+        await refreshDashboard();
+    } catch (error) {
+        showToast(error.message || "CSV import failed.", "error");
+    }
+}
+
+// =========================
 // FILTERS
 // =========================
 
@@ -767,10 +1005,8 @@ document
 
 const expenseForm = document.getElementById("expenseForm");
 if (expenseForm) {
-    if (window.location.port === "8000") {
-        const docsLink = document.getElementById("docsLink");
-        if (docsLink) docsLink.href = "/docs";
-    }
+    const docsLink = document.getElementById("docsLink");
+    if (docsLink) docsLink.href = `${API_URL}/docs`;
 
     setDefaultDateInput();
     expenseForm.addEventListener("submit", handleExpenseSubmit);
@@ -820,6 +1056,28 @@ if (expenseForm) {
     document
         .getElementById("confirmDeleteButton")
         ?.addEventListener("click", confirmDeleteExpense);
+
+    const budgetMonthInput = document.getElementById("budgetMonth");
+    if (budgetMonthInput) {
+        budgetMonthInput.value = currentYearMonth();
+        budgetMonthInput.addEventListener("change", () => {
+            loadBudgets().catch((err) => showToast(err.message, "error"));
+        });
+    }
+    document
+        .getElementById("budgetForm")
+        ?.addEventListener("submit", handleBudgetSubmit);
+    document
+        .getElementById("exportCsvButton")
+        ?.addEventListener("click", handleExportCsv);
+    document
+        .getElementById("importCsvButton")
+        ?.addEventListener("click", () =>
+            document.getElementById("csvFileInput")?.click()
+        );
+    document
+        .getElementById("csvFileInput")
+        ?.addEventListener("change", handleImportCsvChange);
 
     if (token) {
         refreshDashboard();

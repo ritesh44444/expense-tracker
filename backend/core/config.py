@@ -1,5 +1,5 @@
-from functools import lru_cache
 import json
+from functools import lru_cache
 from typing import Annotated
 
 from pydantic import field_validator
@@ -22,6 +22,17 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     allowed_origins: Annotated[list[str], NoDecode] = ["http://127.0.0.1:5500"]
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Ensure managed Postgres URLs (`postgres://` / `postgresql://`) use psycopg3."""
+        if isinstance(value, str):
+            if value.startswith("postgres://"):
+                return value.replace("postgres://", "postgresql+psycopg://", 1)
+            if value.startswith("postgresql://"):
+                return value.replace("postgresql://", "postgresql+psycopg://", 1)
+        return value
+
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def parse_allowed_origins(cls, value: str | list[str]) -> list[str]:
@@ -29,8 +40,14 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             stripped = value.strip()
             if stripped.startswith("["):
-                return [str(item).strip() for item in json.loads(stripped) if str(item).strip()]
-            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
+                return [
+                    str(item).strip()
+                    for item in json.loads(stripped)
+                    if str(item).strip()
+                ]
+            return [
+                origin.strip() for origin in stripped.split(",") if origin.strip()
+            ]
         return value
 
 

@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from backend.core.config import settings
-from backend.routers import auth, expenses, health
+from backend.routers import auth, budgets, expenses, health
 
 app = FastAPI(title="Expense Tracker API")
 
@@ -20,6 +20,7 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(expenses.router)
+app.include_router(budgets.router)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 if FRONTEND_DIR.is_dir():

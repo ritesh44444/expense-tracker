@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.core.security import create_access_token, hash_password, verify_password
@@ -24,7 +25,13 @@ def register_user(db: Session, user_data: UserCreate) -> User:
         password_hash=hash_password(user_data.password),
     )
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # Handles concurrent signups that pass the SELECT check simultaneously.
+        db.rollback()
+        raise EmailAlreadyRegisteredError("Email already registered") from exc
+
     db.refresh(new_user)
     return new_user
 

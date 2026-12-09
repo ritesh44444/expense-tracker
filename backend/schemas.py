@@ -1,7 +1,11 @@
-from datetime import date as DateType, datetime
+from datetime import date as DateType
+from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+
+MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 
 
 class ExpenseCreate(BaseModel):
@@ -64,6 +68,42 @@ class ExpenseSummaryResponse(BaseModel):
     monthly_spending: Decimal
     expense_count: int
     by_category: list[CategorySummary]
+
+
+class BudgetUpsert(BaseModel):
+    category: str = Field(min_length=1, max_length=50)
+    month: str = Field(pattern=MONTH_PATTERN)
+    limit_amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+
+
+class BudgetResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    category: str
+    month: str
+    limit_amount: Decimal
+    created_at: datetime
+
+
+class BudgetStatusItem(BaseModel):
+    id: int
+    category: str
+    month: str
+    limit_amount: Decimal
+    spent_amount: Decimal
+    remaining_amount: Decimal
+    percent_used: float
+    status: Literal["ok", "warning", "over_budget"]
+
+
+class BudgetStatusResponse(BaseModel):
+    month: str
+    items: list[BudgetStatusItem]
+
+
+class CsvImportResponse(BaseModel):
+    imported_count: int
 
 
 class UserCreate(BaseModel):

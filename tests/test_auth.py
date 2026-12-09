@@ -57,3 +57,29 @@ def test_garbage_token_rejected(client):
         "/expenses", headers={"Authorization": "Bearer not.a.jwt"}
     )
     assert r.status_code == 401
+
+
+def test_concurrent_registration_race_returns_400(client, monkeypatch):
+    from backend.models import User
+    from backend.services import auth_service
+    from tests.conftest import TestingSessionLocal
+
+    email = "race@example.com"
+    real_hash = auth_service.hash_password
+
+    def hash_while_other_request_wins(password: str) -> str:
+        other_db = TestingSessionLocal()
+        try:
+            other_db.add(User(email=email, password_hash=real_hash(password)))
+            other_db.commit()
+        finally:
+            other_db.close()
+        return real_hash(password)
+
+    monkeypatch.setattr(
+        auth_service, "hash_password", hash_while_other_request_wins
+    )
+
+    r = client.post("/register", json={"email": email, "password": "password123"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Email already registered"

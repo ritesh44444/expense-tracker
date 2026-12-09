@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -9,8 +10,14 @@ router = APIRouter(tags=["health"])
 
 
 @router.get("/")
-def home():
-    """Return a simple welcome payload for root health/discoverability."""
+def home(request: Request):
+    """Redirect browser visits to the web UI; return JSON for API clients."""
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept:
+        return RedirectResponse(
+            url="/app/login.html",
+            status_code=status.HTTP_302_FOUND,
+        )
     return {"message": "Welcome to Expense Tracker API!"}
 
 

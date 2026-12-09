@@ -1,13 +1,15 @@
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from backend.core.security import get_current_user
 from backend.database import get_db
 from backend.models import User
 from backend.schemas import (
+    CsvImportResponse,
     ExpenseCreate,
     ExpenseResponse,
     ExpenseSummaryResponse,
@@ -16,6 +18,8 @@ from backend.schemas import (
 )
 from backend.services import expense_service
 from backend.services.expense_service import (
+    CsvImportError,
+    CsvValidationError,
     ExpenseNotFoundError,
     InvalidDateRangeError,
 )
@@ -78,6 +82,69 @@ def get_expense_summary(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+# Declared before /{expense_id} so FastAPI does not match "export" as an integer ID.
+@router.get("/export")
+def export_expenses_csv(
+    category: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Stream filtered expenses as a downloadable CSV file."""
+    try:
+        csv_stream = expense_service.iter_expenses_csv(
+            db,
+            current_user.id,
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+            search=search,
+        )
+    except InvalidDateRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return StreamingResponse(
+        csv_stream,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="expenses.csv"'},
+    )
+
+
+@router.post(
+    "/import",
+    response_model=CsvImportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def import_expenses_csv(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Validate and atomically import expenses from an uploaded CSV file."""
+    raw_bytes = file.file.read()
+    try:
+        imported_count = expense_service.import_expenses_csv(
+            db, current_user.id, raw_bytes
+        )
+    except CsvImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except CsvValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"message": str(exc), "errors": exc.errors},
+        ) from exc
+
+    return {"imported_count": imported_count}
 
 
 @router.get("/{expense_id}", response_model=ExpenseResponse)

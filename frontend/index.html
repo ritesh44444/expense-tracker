@@ -159,6 +159,57 @@
             </section>
         </section>
 
+        <!-- Monthly Budgets -->
+        <section class="panel budgets-panel">
+            <div class="panel-heading">
+                <div>
+                    <h2>Monthly Category Budgets</h2>
+                    <p>Track category limits against actual SQL-aggregated spend.</p>
+                </div>
+
+                <div class="budget-month-picker">
+                    <label for="budgetMonth">Month</label>
+                    <input type="month" id="budgetMonth">
+                </div>
+            </div>
+
+            <div id="budgetMessage" class="inline-alert hidden" role="alert"></div>
+
+            <form id="budgetForm" class="budget-form" novalidate>
+                <div class="input-group">
+                    <label for="budgetCategory">Category *</label>
+                    <input
+                        id="budgetCategory"
+                        type="text"
+                        list="categorySuggestions"
+                        placeholder="e.g. Food"
+                        maxlength="50"
+                        required
+                    >
+                </div>
+
+                <div class="input-group">
+                    <label for="budgetLimit">Monthly Limit (₹) *</label>
+                    <input
+                        id="budgetLimit"
+                        type="number"
+                        placeholder="e.g. 5000"
+                        min="0.01"
+                        step="0.01"
+                        required
+                    >
+                </div>
+
+                <button id="saveBudgetButton" type="submit" class="primary-button">
+                    Save Budget
+                </button>
+            </form>
+
+            <div id="budgetsList" class="budgets-grid">
+                <p class="empty-state">No budgets set for this month.</p>
+            </div>
+        </section>
+
         <!-- Filtered & Paginated Transactions -->
         <section class="panel expense-list">
             <div class="panel-heading list-heading">
@@ -167,9 +218,18 @@
                     <p id="expenseCount">Loading expenses...</p>
                 </div>
 
-                <button type="button" id="refreshButton" class="secondary-button">
-                    Refresh
-                </button>
+                <div class="toolbar-actions">
+                    <input type="file" id="csvFileInput" accept=".csv,text/csv" class="hidden">
+                    <button type="button" id="importCsvButton" class="secondary-button">
+                        Import CSV
+                    </button>
+                    <button type="button" id="exportCsvButton" class="secondary-button">
+                        Export CSV
+                    </button>
+                    <button type="button" id="refreshButton" class="secondary-button">
+                        Refresh
+                    </button>
+                </div>
             </div>
 
             <form id="filterForm" class="filters">

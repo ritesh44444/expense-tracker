@@ -728,6 +728,116 @@ a:focus-visible {
 }
 
 /* =========================
+   BUDGETS & CSV TOOLBAR
+   ========================= */
+
+.budgets-panel {
+    margin-bottom: 24px;
+}
+
+.budget-month-picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.budget-month-picker label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.budget-month-picker input {
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+}
+
+.budget-form {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 12px;
+    align-items: end;
+    margin-bottom: 18px;
+}
+
+.budgets-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.budget-card {
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-muted);
+}
+
+.budget-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.budget-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.budget-badge {
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+
+.budget-badge.ok {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.budget-badge.warning {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.budget-badge.over_budget {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.budget-numbers {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+}
+
+.budget-fill.ok {
+    background: var(--emerald);
+}
+
+.budget-fill.warning {
+    background: var(--amber);
+}
+
+.budget-fill.over_budget {
+    background: var(--danger);
+}
+
+.toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* =========================
    RESPONSIVE
    ========================= */
 
@@ -747,7 +857,9 @@ a:focus-visible {
     }
 
     .form-group,
-    .filters {
+    .filters,
+    .budget-form,
+    .budgets-grid {
         grid-template-columns: 1fr;
     }
 
