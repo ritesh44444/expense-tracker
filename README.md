@@ -6,6 +6,8 @@
 
 [![CI](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?style=flat&logo=render&logoColor=white)](https://expense-tracker-86mh.onrender.com)
+[![Tests](https://img.shields.io/badge/Tests-42%20passing-brightgreen?style=flat&logo=pytest&logoColor=white)](tests/)
+[![Coverage](https://img.shields.io/badge/Coverage-97%25-brightgreen?style=flat)](tests/)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.141-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
@@ -14,10 +16,20 @@
 
 [**Try Live App →**](https://expense-tracker-86mh.onrender.com) · [**Interactive Swagger API Docs →**](https://expense-tracker-86mh.onrender.com/docs) · [**Health Probe →**](https://expense-tracker-86mh.onrender.com/health)
 
+[Architecture](#-system-architecture) · [Data Model](#-database-schema) · [Engineering Decisions](#-engineering-decisions--trade-offs) · [Getting Started](#-getting-started) · [API Reference](#-api-reference) · [Security](SECURITY.md)
+
 </div>
 
 > [!NOTE]
-> Hosted on Render's free tier—if the instance has spun down after inactivity, the first request may take ~50 seconds to cold-start. Use **Try Demo Account (1-Click)** on the login page to explore pre-seeded expenses, budgets, and recurring schedules immediately.
+> Hosted on Render's free tier—if the instance has spun down after inactivity, the first request may take ~50 seconds to cold-start.
+
+---
+
+## 🎯 30-Second Live Walkthrough
+
+1. Open [**https://expense-tracker-86mh.onrender.com**](https://expense-tracker-86mh.onrender.com) and click **Try Demo Account (1-Click)**—no signup required.
+2. Explore the **Chart.js category breakdown**, **Monthly Budgets** (green *On Track*, amber *Near Limit*, red *Over Budget*), and **Recurring Expenses**.
+3. Test server-side search/filters/pagination, download **Export CSV**, or upload [`docs/sample_expenses.csv`](docs/sample_expenses.csv) via **Import CSV**.
 
 ---
 
@@ -28,7 +40,7 @@
 - **Real-Time SQL Analytics & Monthly Budgets:** PostgreSQL `SUM`, `COUNT`, and `GROUP BY` aggregations feeding KPI cards, Chart.js category doughnut visualizations, and proportional progress bars—plus `PUT /budgets` upserts joined via `LEFT OUTER JOIN` (`ok`, `warning` ≥ 80%, `over_budget`).
 - **Recurring Expenses:** Schedule weekly or monthly bills (`/recurring`) with calendar month-end clamping (`Jan 31` → `Feb 28/29`) and atomic due-date generation (`POST /recurring/process`).
 - **Streaming CSV Export & Atomic Bulk Import:** Memory-safe `StreamingResponse` generator export (`.yield_per(200)`) with spreadsheet formula-injection sanitization, paired with transactional bulk CSV import (`2 MB` / `1,000`-row cap, row-level `422` validation errors).
-- **Production DevOps:** Same-origin static frontend serving (`/app`), non-root `Dockerfile`, `docker-compose.yml` with healthchecks, and GitHub Actions CI running `ruff`, `alembic upgrade head`, and `pytest`.
+- **Production DevOps:** Same-origin static frontend serving (`/app`), non-root `Dockerfile`, `docker-compose.yml` with healthchecks, Dependabot updates, and GitHub Actions CI running `ruff`, `alembic upgrade head`, `pytest`, and `docker build`.
 
 ---
 
@@ -58,6 +70,59 @@ flowchart TB
 
 ---
 
+## 🗄️ Database Schema
+
+```mermaid
+erDiagram
+    users ||--o{ expenses : owns
+    users ||--o{ budgets : sets
+    users ||--o{ recurring_expenses : schedules
+    users ||--o{ refresh_tokens : holds
+
+    users {
+        int id PK
+        string email UK
+        string password_hash
+    }
+    expenses {
+        int id PK
+        int user_id FK
+        string title
+        numeric amount
+        string category
+        date date
+        string description
+        datetime created_at
+    }
+    budgets {
+        int id PK
+        int user_id FK
+        string category
+        string month
+        numeric limit_amount
+        datetime created_at
+    }
+    recurring_expenses {
+        int id PK
+        int user_id FK
+        string title
+        numeric amount
+        string category
+        string frequency
+        date next_run_date
+        bool is_active
+    }
+    refresh_tokens {
+        int id PK
+        int user_id FK
+        string token_hash UK
+        datetime expires_at
+        bool revoked
+    }
+```
+
+---
+
 ## 🧠 Engineering Decisions & Trade-offs
 
 | Decision | Why It Matters |
@@ -80,10 +145,10 @@ flowchart TB
 |---|---|
 | **Backend** | Python 3.12, FastAPI, Pydantic v2, `pydantic-settings`, Uvicorn |
 | **Database** | PostgreSQL 16, SQLAlchemy 2.0, `psycopg` 3, Alembic |
-| **Auth & Security** | Argon2 (`pwdlib`), PyJWT (`HS256`) |
+| **Auth & Security** | Argon2 (`pwdlib`), PyJWT (`HS256`), SHA-256 refresh-token rotation |
 | **Frontend** | HTML5, CSS3, Vanilla JavaScript, Chart.js |
 | **Testing & Lint** | `pytest`, `pytest-cov`, FastAPI `TestClient` (`httpx`), `ruff` |
-| **Infrastructure** | Docker, Docker Compose, GitHub Actions, Render (`render.yaml`) |
+| **Infrastructure** | Docker, Docker Compose, GitHub Actions, Dependabot, Render (`render.yaml`) |
 
 ---
 
@@ -92,11 +157,13 @@ flowchart TB
 ```text
 expense-tracker/
 ├── .github/
-│   ├── workflows/ci.yml        # Ruff lint + Alembic upgrade + pytest w/ Postgres service
+│   ├── ISSUE_TEMPLATE/         # Bug report & feature request templates
+│   ├── workflows/ci.yml        # Ruff lint + Alembic + pytest + Docker build check
+│   ├── dependabot.yml          # Weekly pip & GitHub Actions update checks
 │   └── pull_request_template.md
 ├── alembic/
 │   ├── env.py
-│   └── versions/               # Versioned schema, FK, composite index & budget migrations
+│   └── versions/               # Versioned schema, FK, composite index & table migrations
 ├── backend/
 │   ├── core/
 │   │   ├── config.py           # Fail-fast BaseSettings & managed Postgres URL normalizer
@@ -114,7 +181,7 @@ expense-tracker/
 │   │   ├── expense_service.py  # Filtered pagination, SQL summary, CSV streaming/import
 │   │   └── recurring_service.py# Weekly/monthly scheduling with month-end clamping
 │   ├── database.py
-│   ├── main.py                 # App wiring, CORS, static UI mount (/app)
+│   ├── main.py                 # App wiring, CORS, OpenAPI metadata, static UI mount (/app)
 │   ├── models.py               # User, Expense, Budget, RefreshToken, RecurringExpense
 │   └── schemas.py              # Pydantic v2 request/response contracts
 ├── docs/
@@ -125,14 +192,16 @@ expense-tracker/
 │   ├── register.html
 │   ├── script.js
 │   └── style.css
-├── tests/                      # Automated integration, security & rate-limit tests
+├── tests/                      # 42 automated integration, security & rate-limit tests
+├── CONTRIBUTING.md
 ├── Dockerfile
 ├── docker-compose.yml
 ├── LICENSE
 ├── pyproject.toml
 ├── render.yaml
 ├── requirements.txt
-└── requirements-dev.txt
+├── requirements-dev.txt
+└── SECURITY.md
 ```
 
 ---
@@ -211,7 +280,9 @@ ruff check .
 pytest --cov=backend --cov-report=term-missing -v
 ```
 
-**Latest run:** `42 passed`, `97%` backend statement coverage, `0` Ruff lint errors. GitHub Actions runs `ruff check .`, `alembic upgrade head`, and `pytest` on every push and pull request.
+**Latest run:** `42 passed`, `97%` backend statement coverage, `0` Ruff lint errors. GitHub Actions runs `ruff check .`, `alembic upgrade head`, `pytest`, and a production `docker build` check on every push and pull request.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local workflow guidelines and [SECURITY.md](SECURITY.md) for security design details.
 
 ---
 
