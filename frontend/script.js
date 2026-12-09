@@ -15,6 +15,8 @@ const CATEGORY_PALETTE = [
 ];
 
 let token = localStorage.getItem("token");
+let refreshToken = localStorage.getItem("refresh_token");
+let refreshPromise = null;
 let currentExpenses = [];
 let categoryChartInstance = null;
 let pendingDeleteId = null;
@@ -175,7 +177,11 @@ async function handleLogin(event) {
         }
 
         token = data.access_token;
+        refreshToken = data.refresh_token || null;
         localStorage.setItem("token", token);
+        if (refreshToken) {
+            localStorage.setItem("refresh_token", refreshToken);
+        }
         window.location.href = "index.html";
     } catch (error) {
         console.error(error);
@@ -185,9 +191,60 @@ async function handleLogin(event) {
     }
 }
 
-function logout() {
+async function handleDemoLogin() {
+    setInlineMessage("authMessage", "");
+    const button = document.getElementById("demoLoginButton");
+    setButtonLoading(button, true, "Preparing demo...", "Try Demo Account (1-Click)");
+
+    try {
+        const response = await fetch(`${API_URL}/demo-login`, {
+            method: "POST",
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            setInlineMessage(
+                "authMessage",
+                data.detail || "Unable to start demo session."
+            );
+            return;
+        }
+
+        token = data.access_token;
+        refreshToken = data.refresh_token || null;
+        localStorage.setItem("token", token);
+        if (refreshToken) {
+            localStorage.setItem("refresh_token", refreshToken);
+        }
+        window.location.href = "index.html";
+    } catch (error) {
+        console.error(error);
+        setInlineMessage("authMessage", "Cannot connect to the server.");
+    } finally {
+        setButtonLoading(
+            button,
+            false,
+            "Preparing demo...",
+            "Try Demo Account (1-Click)"
+        );
+    }
+}
+
+async function logout() {
+    const tokenToRevoke = refreshToken || localStorage.getItem("refresh_token");
     localStorage.removeItem("token");
+    localStorage.removeItem("refresh_token");
     token = null;
+    refreshToken = null;
+
+    if (tokenToRevoke) {
+        await fetch(`${API_URL}/logout`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refresh_token: tokenToRevoke }),
+            keepalive: true,
+        }).catch(() => {});
+    }
+
     window.location.replace("login.html");
 }
 
@@ -195,9 +252,36 @@ function logout() {
 // API REQUEST HELPER
 // =========================
 
-async function apiRequest(path, options = {}) {
+async function tryRefreshTokens() {
+    if (!refreshToken) return false;
+    if (!refreshPromise) {
+        refreshPromise = (async () => {
+            try {
+                const res = await fetch(`${API_URL}/refresh`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ refresh_token: refreshToken }),
+                });
+                if (!res.ok) return false;
+                const data = await res.json();
+                token = data.access_token;
+                refreshToken = data.refresh_token;
+                localStorage.setItem("token", token);
+                localStorage.setItem("refresh_token", refreshToken);
+                return true;
+            } catch {
+                return false;
+            } finally {
+                refreshPromise = null;
+            }
+        })();
+    }
+    return refreshPromise;
+}
+
+async function apiRequest(path, options = {}, retried = false) {
     if (!token) {
-        logout();
+        await logout();
         throw new Error("Please log in again.");
     }
 
@@ -209,8 +293,15 @@ async function apiRequest(path, options = {}) {
         },
     });
 
+    if (response.status === 401 && !retried) {
+        const refreshed = await tryRefreshTokens();
+        if (refreshed) {
+            return apiRequest(path, options, true);
+        }
+    }
+
     if (response.status === 401) {
-        logout();
+        await logout();
         throw new Error("Your session has expired.");
     }
 
@@ -401,7 +492,12 @@ async function loadExpenses() {
 
 async function refreshDashboard() {
     try {
-        await Promise.all([loadSummary(), loadExpenses(), loadBudgets()]);
+        await Promise.all([
+            loadSummary(),
+            loadExpenses(),
+            loadBudgets(),
+            loadRecurring(),
+        ]);
     } catch (error) {
         console.error(error);
         showToast(error.message || "Unable to refresh dashboard.", "error");
@@ -878,6 +974,179 @@ async function deleteBudget(budgetId) {
 }
 
 // =========================
+// RECURRING EXPENSES
+// =========================
+
+async function loadRecurring() {
+    const container = document.getElementById("recurringList");
+    if (!container) return;
+
+    const response = await apiRequest("/recurring");
+    if (!response.ok) {
+        throw new Error("Failed to load recurring schedules.");
+    }
+    const items = await response.json();
+    renderRecurring(items);
+}
+
+function renderRecurring(items) {
+    const container = document.getElementById("recurringList");
+    if (!container) return;
+    container.replaceChildren();
+
+    if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state full-width";
+        empty.textContent = "No recurring schedules yet.";
+        container.appendChild(empty);
+        return;
+    }
+
+    items.forEach((rule) => {
+        const card = document.createElement("article");
+        card.className = "budget-card";
+
+        const top = document.createElement("div");
+        top.className = "budget-card-top";
+
+        const name = document.createElement("strong");
+        name.textContent = rule.title;
+
+        const actions = document.createElement("div");
+        actions.className = "budget-card-actions";
+
+        const badge = document.createElement("span");
+        badge.className = "category-tag";
+        badge.textContent = `${rule.frequency} · ${rule.category}`;
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "delete-button";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.addEventListener("click", () => deleteRecurring(rule.id));
+
+        actions.append(badge, deleteBtn);
+        top.append(name, actions);
+
+        const numbers = document.createElement("div");
+        numbers.className = "budget-numbers";
+
+        const amtEl = document.createElement("span");
+        amtEl.textContent = formatCurrency(rule.amount);
+
+        const nextEl = document.createElement("span");
+        nextEl.textContent = `Next: ${rule.next_run_date}`;
+
+        numbers.append(amtEl, nextEl);
+        card.append(top, numbers);
+        container.appendChild(card);
+    });
+}
+
+async function handleRecurringSubmit(event) {
+    event.preventDefault();
+    setInlineMessage("recurringMessage", "");
+
+    const title = document.getElementById("recTitle").value.trim();
+    const amountRaw = document.getElementById("recAmount").value;
+    const category = document.getElementById("recCategory").value.trim();
+    const frequency = document.getElementById("recFrequency").value;
+    const nextDate = document.getElementById("recNextDate").value;
+    const button = document.getElementById("saveRecurringButton");
+
+    if (!title || !amountRaw || !category || !nextDate) {
+        setInlineMessage(
+            "recurringMessage",
+            "Please fill in title, amount, category, and next date."
+        );
+        return;
+    }
+
+    const amount = Number(amountRaw);
+    if (!Number.isFinite(amount) || amount <= 0) {
+        setInlineMessage("recurringMessage", "Amount must be greater than zero.");
+        return;
+    }
+
+    setButtonLoading(button, true, "Saving...", "Add Schedule");
+    try {
+        const response = await apiRequest("/recurring", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                title,
+                amount: amount.toFixed(2),
+                category,
+                frequency,
+                next_run_date: nextDate,
+            }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            setInlineMessage(
+                "recurringMessage",
+                data.detail || "Unable to save schedule."
+            );
+            return;
+        }
+        document.getElementById("recurringForm").reset();
+        showToast(`Scheduled "${title}" (${frequency}).`, "success");
+        await loadRecurring();
+    } catch (error) {
+        setInlineMessage(
+            "recurringMessage",
+            error.message || "Unable to save schedule."
+        );
+    } finally {
+        setButtonLoading(button, false, "Saving...", "Add Schedule");
+    }
+}
+
+async function handleProcessRecurring() {
+    const button = document.getElementById("processRecurringButton");
+    setButtonLoading(button, true, "Processing...", "Process Due Now");
+    try {
+        const response = await apiRequest("/recurring/process", {
+            method: "POST",
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            showToast(data.detail || "Failed to process schedules.", "error");
+            return;
+        }
+        if (data.generated_count === 0) {
+            showToast("No recurring expenses are due yet.", "info");
+        } else {
+            showToast(
+                `Generated ${data.generated_count} due expense(s).`,
+                "success"
+            );
+            await refreshDashboard();
+        }
+    } catch (error) {
+        showToast(error.message || "Failed to process schedules.", "error");
+    } finally {
+        setButtonLoading(button, false, "Processing...", "Process Due Now");
+    }
+}
+
+async function deleteRecurring(ruleId) {
+    try {
+        const response = await apiRequest(`/recurring/${ruleId}`, {
+            method: "DELETE",
+        });
+        if (!response.ok) {
+            showToast("Failed to delete schedule.", "error");
+            return;
+        }
+        showToast("Recurring schedule deleted.", "success");
+        await loadRecurring();
+    } catch (error) {
+        showToast(error.message || "Could not delete schedule.", "error");
+    }
+}
+
+// =========================
 // CSV EXPORT & IMPORT
 // =========================
 
@@ -1000,6 +1269,9 @@ async function handleResetFilters() {
 
 document.getElementById("loginForm")?.addEventListener("submit", handleLogin);
 document
+    .getElementById("demoLoginButton")
+    ?.addEventListener("click", handleDemoLogin);
+document
     .getElementById("registerForm")
     ?.addEventListener("submit", handleRegister);
 
@@ -1067,6 +1339,12 @@ if (expenseForm) {
     document
         .getElementById("budgetForm")
         ?.addEventListener("submit", handleBudgetSubmit);
+    document
+        .getElementById("recurringForm")
+        ?.addEventListener("submit", handleRecurringSubmit);
+    document
+        .getElementById("processRecurringButton")
+        ?.addEventListener("click", handleProcessRecurring);
     document
         .getElementById("exportCsvButton")
         ?.addEventListener("click", handleExportCsv);

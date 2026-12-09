@@ -20,7 +20,11 @@ class Settings(BaseSettings):
     secret_key: str
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 7
     allowed_origins: Annotated[list[str], NoDecode] = ["http://127.0.0.1:5500"]
+    rate_limit_enabled: bool = True
+    auth_rate_limit_requests: int = 20
+    auth_rate_limit_window_seconds: int = 60
 
     @field_validator("database_url", mode="before")
     @classmethod

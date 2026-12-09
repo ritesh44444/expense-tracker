@@ -210,6 +210,60 @@
             </div>
         </section>
 
+        <!-- Recurring Expenses -->
+        <section class="panel budgets-panel">
+            <div class="panel-heading">
+                <div>
+                    <h2>Recurring Expenses</h2>
+                    <p>Schedule weekly or monthly bills and generate due entries in one click.</p>
+                </div>
+
+                <button type="button" id="processRecurringButton" class="secondary-button">
+                    Process Due Now
+                </button>
+            </div>
+
+            <div id="recurringMessage" class="inline-alert hidden" role="alert"></div>
+
+            <form id="recurringForm" class="recurring-form" novalidate>
+                <div class="input-group">
+                    <label for="recTitle">Title *</label>
+                    <input id="recTitle" type="text" placeholder="e.g. Internet Bill" maxlength="100" required>
+                </div>
+
+                <div class="input-group">
+                    <label for="recAmount">Amount (₹) *</label>
+                    <input id="recAmount" type="number" placeholder="e.g. 999" min="0.01" step="0.01" required>
+                </div>
+
+                <div class="input-group">
+                    <label for="recCategory">Category *</label>
+                    <input id="recCategory" type="text" list="categorySuggestions" placeholder="e.g. Utilities" maxlength="50" required>
+                </div>
+
+                <div class="input-group">
+                    <label for="recFrequency">Frequency *</label>
+                    <select id="recFrequency">
+                        <option value="monthly">Monthly</option>
+                        <option value="weekly">Weekly</option>
+                    </select>
+                </div>
+
+                <div class="input-group">
+                    <label for="recNextDate">Next Date *</label>
+                    <input id="recNextDate" type="date" required>
+                </div>
+
+                <button id="saveRecurringButton" type="submit" class="primary-button">
+                    Add Schedule
+                </button>
+            </form>
+
+            <div id="recurringList" class="budgets-grid">
+                <p class="empty-state">No recurring schedules yet.</p>
+            </div>
+        </section>
+
         <!-- Filtered & Paginated Transactions -->
         <section class="panel expense-list">
             <div class="panel-heading list-heading">

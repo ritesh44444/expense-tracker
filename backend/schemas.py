@@ -102,6 +102,34 @@ class BudgetStatusResponse(BaseModel):
     items: list[BudgetStatusItem]
 
 
+class RecurringExpenseCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    category: str = Field(min_length=1, max_length=50)
+    frequency: Literal["weekly", "monthly"]
+    next_run_date: DateType
+    description: str | None = Field(default=None, max_length=500)
+
+
+class RecurringExpenseResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    amount: Decimal
+    category: str
+    frequency: str
+    next_run_date: DateType
+    description: str | None
+    is_active: bool
+    created_at: datetime
+
+
+class RecurringProcessResponse(BaseModel):
+    generated_count: int
+    expenses: list[ExpenseResponse]
+
+
 class CsvImportResponse(BaseModel):
     imported_count: int
 
@@ -116,3 +144,13 @@ class UserCreate(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=1)

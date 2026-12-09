@@ -137,6 +137,25 @@ a:focus-visible {
     margin-top: 4px;
 }
 
+.auth-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 16px 0 12px;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+}
+
 .auth-footer {
     margin-top: 22px;
     text-align: center;
@@ -762,6 +781,14 @@ a:focus-visible {
     margin-bottom: 18px;
 }
 
+.recurring-form {
+    display: grid;
+    grid-template-columns: 1.2fr 0.8fr 0.9fr 0.8fr 0.9fr auto;
+    gap: 12px;
+    align-items: end;
+    margin-bottom: 18px;
+}
+
 .budgets-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -859,6 +886,7 @@ a:focus-visible {
     .form-group,
     .filters,
     .budget-form,
+    .recurring-form,
     .budgets-grid {
         grid-template-columns: 1fr;
     }

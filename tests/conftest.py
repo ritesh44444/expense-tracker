@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from backend.core.config import settings
+from backend.core.rate_limit import auth_rate_limiter
 from backend.database import get_db
 from backend.main import app
 from backend.models import Base
@@ -35,6 +37,16 @@ def setup_database():
     Base.metadata.create_all(bind=engine)
     yield
     Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    original = settings.rate_limit_enabled
+    settings.rate_limit_enabled = False
+    auth_rate_limiter.reset()
+    yield
+    auth_rate_limiter.reset()
+    settings.rate_limit_enabled = original
 
 
 @pytest.fixture()

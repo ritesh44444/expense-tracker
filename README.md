@@ -17,18 +17,18 @@
 </div>
 
 > [!NOTE]
-> Hosted on Render's free tier—if the instance has spun down after inactivity, the first request may take ~50 seconds to cold-start. You can test the dashboard quickly by registering an account and importing [`docs/sample_expenses.csv`](docs/sample_expenses.csv).
+> Hosted on Render's free tier—if the instance has spun down after inactivity, the first request may take ~50 seconds to cold-start. Use **Try Demo Account (1-Click)** on the login page to explore pre-seeded expenses, budgets, and recurring schedules immediately.
 
 ---
 
 ## ✨ What This Project Does
 
-- **Secure Multi-Tenant Auth:** Argon2 password hashing (`pwdlib`), stateless HS256 JWT tokens (`PyJWT`), strict Pydantic v2 validation (`EmailStr`, password bounds), and atomic `IntegrityError` handling for concurrent duplicate signups.
+- **Secure Multi-Tenant Auth & Refresh Rotation:** Argon2 password hashing (`pwdlib`), short-lived HS256 JWTs (`PyJWT`), SHA-256-hashed PostgreSQL refresh tokens with **rotation & reuse detection** (`POST /refresh`, `POST /logout`), sliding-window rate limiting (`429` + `Retry-After`) on auth routes, `IntegrityError` signup race handling, and **1-click Demo Login** (`POST /demo-login`).
 - **Server-Side Expense Explorer:** Full CRUD + `PATCH` partial updates (`exclude_unset=True`), plus SQL-backed filtering (`category`, `start_date`, `end_date`), case-insensitive `search`, sorting, and `limit`/`offset` pagination.
-- **Real-Time SQL Analytics Dashboard:** PostgreSQL `SUM`, `COUNT`, and `GROUP BY` aggregations feeding KPI cards, Chart.js category doughnut visualizations, and proportional progress bars.
-- **Monthly Category Budgets & Alerts:** Idempotent budget upserts (`PUT /budgets`) joined via `LEFT OUTER JOIN` against monthly expenses to compute remaining allowance, `% used`, and `ok` / `warning` (≥ 80%) / `over_budget` flags.
+- **Real-Time SQL Analytics & Monthly Budgets:** PostgreSQL `SUM`, `COUNT`, and `GROUP BY` aggregations feeding KPI cards, Chart.js category doughnut visualizations, and proportional progress bars—plus `PUT /budgets` upserts joined via `LEFT OUTER JOIN` (`ok`, `warning` ≥ 80%, `over_budget`).
+- **Recurring Expenses:** Schedule weekly or monthly bills (`/recurring`) with calendar month-end clamping (`Jan 31` → `Feb 28/29`) and atomic due-date generation (`POST /recurring/process`).
 - **Streaming CSV Export & Atomic Bulk Import:** Memory-safe `StreamingResponse` generator export (`.yield_per(200)`) with spreadsheet formula-injection sanitization, paired with transactional bulk CSV import (`2 MB` / `1,000`-row cap, row-level `422` validation errors).
-- **Production DevOps:** Same-origin static frontend serving (`/app`), non-root `Dockerfile`, `docker-compose.yml` with healthchecks, and GitHub Actions CI running `ruff`, `alembic upgrade head`, and `34` `pytest` tests (`97%` coverage).
+- **Production DevOps:** Same-origin static frontend serving (`/app`), non-root `Dockerfile`, `docker-compose.yml` with healthchecks, and GitHub Actions CI running `ruff`, `alembic upgrade head`, and `pytest`.
 
 ---
 
@@ -40,10 +40,10 @@ flowchart TB
     Main -->|"StaticFiles (/app)"| User
 
     subgraph Backend ["FastAPI Layered Backend"]
-        Main --> Routers["Routers (health, auth, expenses, budgets)"]
+        Main --> Routers["Routers (health, auth, expenses, budgets, recurring)"]
         Routers -->|"Pydantic v2 Validation"| Schemas["Schemas (schemas.py)"]
         Routers -->|"Depends(get_current_user)"| Security["Security (core/security.py)"]
-        Routers -->|"Domain Calls"| Services["Services (auth, expense, budget)"]
+        Routers -->|"Domain Calls"| Services["Services (auth, expense, budget, recurring)"]
         Config["Settings (core/config.py)"] --> Main
         Config --> Security
         Config --> DB["Session Manager (database.py)"]
@@ -69,6 +69,8 @@ flowchart TB
 | **`StreamingResponse` + Formula Escaping on CSV** | Streams chunks via `.yield_per(200)` ($O(1)$ server RAM) and prefixes `'=` / `'+'` / `'-'` / `'@'` cells to neutralize CSV formula injection. |
 | **Atomic CSV Import (`db.add_all` + rollback on any error)** | Validates all rows before writing so failed uploads never leave partial duplicate records. |
 | **Thin Routers + HTTP-Free Services** | Decouples business rules and SQL queries from FastAPI (`HTTPException`), making services reusable and easy to test. |
+| **Refresh Token Rotation + Reuse Detection** | Stores only SHA-256 hashes of refresh tokens in PostgreSQL; reusing a rotated token revokes all active sessions for that user. |
+| **Thread-Safe Sliding-Window Rate Limiter** | Keyed per client IP (`X-Forwarded-For` aware) + route to protect `/register`, `/login`, `/demo-login`, and `/refresh` with `429` + `Retry-After`. |
 
 ---
 
@@ -98,19 +100,22 @@ expense-tracker/
 ├── backend/
 │   ├── core/
 │   │   ├── config.py           # Fail-fast BaseSettings & managed Postgres URL normalizer
-│   │   └── security.py         # Argon2 hashing, JWT minting & verification
+│   │   ├── rate_limit.py       # Thread-safe sliding-window rate limiter (429 + Retry-After)
+│   │   └── security.py         # Argon2 hashing, JWT minting & refresh-token SHA-256 helpers
 │   ├── routers/
-│   │   ├── auth.py             # /register, /login
+│   │   ├── auth.py             # /register, /login, /demo-login, /refresh, /logout
 │   │   ├── budgets.py          # /budgets CRUD & monthly status
 │   │   ├── expenses.py         # /expenses CRUD, summary, CSV export/import
-│   │   └── health.py           # / (browser redirect) and /health (SELECT 1 probe)
+│   │   ├── health.py           # / (browser redirect) and /health (SELECT 1 probe)
+│   │   └── recurring.py        # /recurring CRUD & due-expense processor
 │   ├── services/
-│   │   ├── auth_service.py     # Registration (IntegrityError race guard) & login
+│   │   ├── auth_service.py     # Signup race guard, token rotation & demo seeding
 │   │   ├── budget_service.py   # Upsert & LEFT OUTER JOIN spend-vs-budget status
-│   │   └── expense_service.py  # Filtered pagination, SQL summary, CSV streaming/import
+│   │   ├── expense_service.py  # Filtered pagination, SQL summary, CSV streaming/import
+│   │   └── recurring_service.py# Weekly/monthly scheduling with month-end clamping
 │   ├── database.py
 │   ├── main.py                 # App wiring, CORS, static UI mount (/app)
-│   ├── models.py               # User, Expense, Budget + composite indexes
+│   ├── models.py               # User, Expense, Budget, RefreshToken, RecurringExpense
 │   └── schemas.py              # Pydantic v2 request/response contracts
 ├── docs/
 │   └── sample_expenses.csv     # Ready-to-import sample transactions
@@ -120,7 +125,7 @@ expense-tracker/
 │   ├── register.html
 │   ├── script.js
 │   └── style.css
-├── tests/                      # 34 integration & security tests (97% backend coverage)
+├── tests/                      # Automated integration, security & rate-limit tests
 ├── Dockerfile
 ├── docker-compose.yml
 ├── LICENSE
@@ -173,8 +178,11 @@ Open **http://127.0.0.1:8000/app/login.html** in your browser.
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
 | `GET` | `/health` | Readiness probe (`SELECT 1` against Postgres) | Public |
-| `POST` | `/register` | Register a new user account | Public |
-| `POST` | `/login` | Authenticate user and issue Bearer JWT | Public |
+| `POST` | `/register` | Register a new user account (rate-limited) | Public |
+| `POST` | `/login` | Authenticate user and issue access + refresh tokens (rate-limited) | Public |
+| `POST` | `/demo-login` | One-click login into pre-seeded demo account (rate-limited) | Public |
+| `POST` | `/refresh` | Rotate refresh token and issue a fresh token pair (rate-limited) | Public |
+| `POST` | `/logout` | Revoke the supplied refresh token | Public |
 | `GET` | `/expenses` | Filter, search, sort, and paginate expenses | Bearer JWT |
 | `GET` | `/expenses/summary` | SQL-aggregated total, monthly & category breakdown | Bearer JWT |
 | `GET` | `/expenses/export` | Stream filtered expenses as `expenses.csv` | Bearer JWT |
@@ -187,19 +195,23 @@ Open **http://127.0.0.1:8000/app/login.html** in your browser.
 | `PUT` | `/budgets` | Create or update a monthly category budget | Bearer JWT |
 | `GET` | `/budgets` | Monthly budgets paired with actual spend & status | Bearer JWT |
 | `DELETE` | `/budgets/{id}` | Delete a budget | Bearer JWT |
+| `POST` | `/recurring` | Schedule a weekly or monthly recurring expense | Bearer JWT |
+| `GET` | `/recurring` | List active recurring expense schedules | Bearer JWT |
+| `POST` | `/recurring/process` | Generate due recurring expenses atomically | Bearer JWT |
+| `DELETE` | `/recurring/{id}` | Delete a recurring expense schedule | Bearer JWT |
 
 ---
 
 ## 🧪 Testing & CI
 
-Tests run against a dedicated PostgreSQL test database (`TEST_DATABASE_URL`) via FastAPI `app.dependency_overrides[get_db]`, covering auth flows, JWT validation, signup race conditions, cross-user IDOR isolation (`404`), pagination/filtering, SQL aggregations, monthly budgets, CSV formula sanitization, atomic CSV rollback, and `/health` failure handling.
+Tests run against a dedicated PostgreSQL test database (`TEST_DATABASE_URL`) via FastAPI `app.dependency_overrides[get_db]`, covering auth flows, refresh token rotation/reuse detection, sliding-window rate limiting (`429`), 1-click demo seeding, cross-user IDOR isolation (`404`), pagination/filtering, SQL aggregations, monthly budgets, recurring expenses, CSV formula sanitization, atomic CSV rollback, and `/health` failure handling.
 
 ```bash
 ruff check .
 pytest --cov=backend --cov-report=term-missing -v
 ```
 
-**Latest run:** `34 passed`, `97%` backend statement coverage, `0` Ruff lint errors. GitHub Actions runs `ruff check .`, `alembic upgrade head`, and `pytest` on every push and pull request.
+**Latest run:** `42 passed`, `97%` backend statement coverage, `0` Ruff lint errors. GitHub Actions runs `ruff check .`, `alembic upgrade head`, and `pytest` on every push and pull request.
 
 ---
 
