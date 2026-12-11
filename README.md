@@ -1,215 +1,21 @@
-<div align="center">
+# Expense Tracker
 
-# 💰 Expense Tracker
-
-**Full-stack, multi-tenant personal finance & analytics platform built with FastAPI, PostgreSQL, SQLAlchemy, and Docker.**
+A full-stack, multi-user expense tracker built with FastAPI, PostgreSQL,
+SQLAlchemy, and a dependency-free HTML/CSS/JavaScript frontend.
 
 [![CI](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml)
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?style=flat&logo=render&logoColor=white)](https://expense-tracker-86mh.onrender.com)
-[![Tests](https://img.shields.io/badge/Tests-42%20passing-brightgreen?style=flat&logo=pytest&logoColor=white)](tests/)
-[![Coverage](https://img.shields.io/badge/Coverage-97%25-brightgreen?style=flat)](tests/)
+[![Live demo](https://img.shields.io/badge/Live%20demo-Render-46E3B7?style=flat&logo=render&logoColor=white)](https://expense-tracker-86mh.onrender.com)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.141-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat&logo=docker&logoColor=white)](Dockerfile)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[**Try Live App →**](https://expense-tracker-86mh.onrender.com) · [**Interactive Swagger API Docs →**](https://expense-tracker-86mh.onrender.com/docs) · [**Health Probe →**](https://expense-tracker-86mh.onrender.com/health)
+The application provides account registration and login, owner-scoped expense
+CRUD, filtering and pagination, SQL summaries, monthly budgets, recurring
+expense schedules, CSV import/export, and a responsive browser UI.
 
-[Architecture](#-system-architecture) · [Data Model](#-database-schema) · [Engineering Decisions](#-engineering-decisions--trade-offs) · [Getting Started](#-getting-started) · [API Reference](#-api-reference) · [Security](SECURITY.md)
+## Quick start with Docker
 
-</div>
-
-> [!NOTE]
-> Hosted on Render's free tier—if the instance has spun down after inactivity, the first request may take ~50 seconds to cold-start.
-
----
-
-## 🎯 30-Second Live Walkthrough
-
-1. Open [**https://expense-tracker-86mh.onrender.com**](https://expense-tracker-86mh.onrender.com) and click **Try Demo Account (1-Click)**—no signup required.
-2. Explore the **Chart.js category breakdown**, **Monthly Budgets** (green *On Track*, amber *Near Limit*, red *Over Budget*), and **Recurring Expenses**.
-3. Test server-side search/filters/pagination, download **Export CSV**, or upload [`docs/sample_expenses.csv`](docs/sample_expenses.csv) via **Import CSV**.
-
----
-
-## ✨ What This Project Does
-
-- **Secure Multi-Tenant Auth & Refresh Rotation:** Argon2 password hashing (`pwdlib`), short-lived HS256 JWTs (`PyJWT`), SHA-256-hashed PostgreSQL refresh tokens with **rotation & reuse detection** (`POST /refresh`, `POST /logout`), sliding-window rate limiting (`429` + `Retry-After`) on auth routes, `IntegrityError` signup race handling, and **1-click Demo Login** (`POST /demo-login`).
-- **Server-Side Expense Explorer:** Full CRUD + `PATCH` partial updates (`exclude_unset=True`), plus SQL-backed filtering (`category`, `start_date`, `end_date`), case-insensitive `search`, sorting, and `limit`/`offset` pagination.
-- **Real-Time SQL Analytics & Monthly Budgets:** PostgreSQL `SUM`, `COUNT`, and `GROUP BY` aggregations feeding KPI cards, Chart.js category doughnut visualizations, and proportional progress bars—plus `PUT /budgets` upserts joined via `LEFT OUTER JOIN` (`ok`, `warning` ≥ 80%, `over_budget`).
-- **Recurring Expenses:** Schedule weekly or monthly bills (`/recurring`) with calendar month-end clamping (`Jan 31` → `Feb 28/29`) and atomic due-date generation (`POST /recurring/process`).
-- **Streaming CSV Export & Atomic Bulk Import:** Memory-safe `StreamingResponse` generator export (`.yield_per(200)`) with spreadsheet formula-injection sanitization, paired with transactional bulk CSV import (`2 MB` / `1,000`-row cap, row-level `422` validation errors).
-- **Production DevOps:** Same-origin static frontend serving (`/app`), non-root `Dockerfile`, `docker-compose.yml` with healthchecks, Dependabot updates, and GitHub Actions CI running `ruff`, `alembic upgrade head`, `pytest`, and `docker build`.
-
----
-
-## 🏗️ System Architecture
-
-```mermaid
-flowchart TB
-    User["Browser UI (/app)"] -->|"HTTP / JSON + Bearer JWT"| Main["FastAPI App (backend/main.py)"]
-    Main -->|"StaticFiles (/app)"| User
-
-    subgraph Backend ["FastAPI Layered Backend"]
-        Main --> Routers["Routers (health, auth, expenses, budgets, recurring)"]
-        Routers -->|"Pydantic v2 Validation"| Schemas["Schemas (schemas.py)"]
-        Routers -->|"Depends(get_current_user)"| Security["Security (core/security.py)"]
-        Routers -->|"Domain Calls"| Services["Services (auth, expense, budget, recurring)"]
-        Config["Settings (core/config.py)"] --> Main
-        Config --> Security
-        Config --> DB["Session Manager (database.py)"]
-    end
-
-    Services --> Models["SQLAlchemy ORM (models.py)"]
-    Security --> Models
-    Models --> Postgres[("PostgreSQL 16")]
-    DB --> Postgres
-    Alembic["Alembic Migrations"] -->|"Versioned Schema & Indexes"| Postgres
-```
-
----
-
-## 🗄️ Database Schema
-
-```mermaid
-erDiagram
-    users ||--o{ expenses : owns
-    users ||--o{ budgets : sets
-    users ||--o{ recurring_expenses : schedules
-    users ||--o{ refresh_tokens : holds
-
-    users {
-        int id PK
-        string email UK
-        string password_hash
-    }
-    expenses {
-        int id PK
-        int user_id FK
-        string title
-        numeric amount
-        string category
-        date date
-        string description
-        datetime created_at
-    }
-    budgets {
-        int id PK
-        int user_id FK
-        string category
-        string month
-        numeric limit_amount
-        datetime created_at
-    }
-    recurring_expenses {
-        int id PK
-        int user_id FK
-        string title
-        numeric amount
-        string category
-        string frequency
-        date next_run_date
-        bool is_active
-    }
-    refresh_tokens {
-        int id PK
-        int user_id FK
-        string token_hash UK
-        datetime expires_at
-        bool revoked
-    }
-```
-
----
-
-## 🧠 Engineering Decisions & Trade-offs
-
-| Decision | Why It Matters |
-|---|---|
-| **`Decimal` + `Numeric(10, 2)` over `float`** | Prevents binary floating-point rounding drift in financial totals and budget threshold comparisons. |
-| **Composite B-Tree Indexes `(user_id, date)` & `(user_id, category)`** | Matches multi-tenant query patterns (`WHERE user_id = ? AND ... ORDER BY date DESC`) under the leftmost-prefix rule. |
-| **Row-Scoped Queries Returning `404` (Not `403`)** | Filters every read/write by `id` **and** `current_user.id` at the SQL level so callers cannot enumerate other users' IDs (anti-IDOR). |
-| **`LEFT OUTER JOIN` Grouped Subquery for Budgets** | Computes actual vs. budgeted spend in one SQL query while preserving categories with `₹0.00` spent. |
-| **`StreamingResponse` + Formula Escaping on CSV** | Streams chunks via `.yield_per(200)` ($O(1)$ server RAM) and prefixes `'=` / `'+'` / `'-'` / `'@'` cells to neutralize CSV formula injection. |
-| **Atomic CSV Import (`db.add_all` + rollback on any error)** | Validates all rows before writing so failed uploads never leave partial duplicate records. |
-| **Thin Routers + HTTP-Free Services** | Decouples business rules and SQL queries from FastAPI (`HTTPException`), making services reusable and easy to test. |
-| **Refresh Token Rotation + Reuse Detection** | Stores only SHA-256 hashes of refresh tokens in PostgreSQL; reusing a rotated token revokes all active sessions for that user. |
-| **Thread-Safe Sliding-Window Rate Limiter** | Keyed per client IP (`X-Forwarded-For` aware) + route to protect `/register`, `/login`, `/demo-login`, and `/refresh` with `429` + `Retry-After`. |
-
----
-
-## 🛠️ Tech Stack
-
-| Layer | Technologies |
-|---|---|
-| **Backend** | Python 3.12, FastAPI, Pydantic v2, `pydantic-settings`, Uvicorn |
-| **Database** | PostgreSQL 16, SQLAlchemy 2.0, `psycopg` 3, Alembic |
-| **Auth & Security** | Argon2 (`pwdlib`), PyJWT (`HS256`), SHA-256 refresh-token rotation |
-| **Frontend** | HTML5, CSS3, Vanilla JavaScript, Chart.js |
-| **Testing & Lint** | `pytest`, `pytest-cov`, FastAPI `TestClient` (`httpx`), `ruff` |
-| **Infrastructure** | Docker, Docker Compose, GitHub Actions, Dependabot, Render (`render.yaml`) |
-
----
-
-## 📁 Project Structure
-
-```text
-expense-tracker/
-├── .github/
-│   ├── ISSUE_TEMPLATE/         # Bug report & feature request templates
-│   ├── workflows/ci.yml        # Ruff lint + Alembic + pytest + Docker build check
-│   ├── dependabot.yml          # Weekly pip & GitHub Actions update checks
-│   └── pull_request_template.md
-├── alembic/
-│   ├── env.py
-│   └── versions/               # Versioned schema, FK, composite index & table migrations
-├── backend/
-│   ├── core/
-│   │   ├── config.py           # Fail-fast BaseSettings & managed Postgres URL normalizer
-│   │   ├── rate_limit.py       # Thread-safe sliding-window rate limiter (429 + Retry-After)
-│   │   └── security.py         # Argon2 hashing, JWT minting & refresh-token SHA-256 helpers
-│   ├── routers/
-│   │   ├── auth.py             # /register, /login, /demo-login, /refresh, /logout
-│   │   ├── budgets.py          # /budgets CRUD & monthly status
-│   │   ├── expenses.py         # /expenses CRUD, summary, CSV export/import
-│   │   ├── health.py           # / (browser redirect) and /health (SELECT 1 probe)
-│   │   └── recurring.py        # /recurring CRUD & due-expense processor
-│   ├── services/
-│   │   ├── auth_service.py     # Signup race guard, token rotation & demo seeding
-│   │   ├── budget_service.py   # Upsert & LEFT OUTER JOIN spend-vs-budget status
-│   │   ├── expense_service.py  # Filtered pagination, SQL summary, CSV streaming/import
-│   │   └── recurring_service.py# Weekly/monthly scheduling with month-end clamping
-│   ├── database.py
-│   ├── main.py                 # App wiring, CORS, OpenAPI metadata, static UI mount (/app)
-│   ├── models.py               # User, Expense, Budget, RefreshToken, RecurringExpense
-│   └── schemas.py              # Pydantic v2 request/response contracts
-├── docs/
-│   └── sample_expenses.csv     # Ready-to-import sample transactions
-├── frontend/
-│   ├── index.html
-│   ├── login.html
-│   ├── register.html
-│   ├── script.js
-│   └── style.css
-├── tests/                      # 42 automated integration, security & rate-limit tests
-├── CONTRIBUTING.md
-├── Dockerfile
-├── docker-compose.yml
-├── LICENSE
-├── pyproject.toml
-├── render.yaml
-├── requirements.txt
-├── requirements-dev.txt
-└── SECURITY.md
-```
-
----
-
-## 🚀 Getting Started
-
-### Option 1: Docker Compose (Recommended)
-Boots PostgreSQL 16, applies Alembic migrations automatically, and starts the full-stack app:
+Docker Compose starts PostgreSQL 16, applies all Alembic migrations, and runs
+the API and static frontend.
 
 ```bash
 git clone https://github.com/ritesh44444/expense-tracker.git
@@ -217,75 +23,234 @@ cd expense-tracker
 docker compose up --build
 ```
 
-Open **http://127.0.0.1:8000** (redirects to `/app/login.html`) or Swagger docs at **http://127.0.0.1:8000/docs**.
+Open:
 
-### Option 2: Local Python Environment
-Requires Python 3.12+ and PostgreSQL.
+- `http://127.0.0.1:8000` — redirects to the login page
+- `http://127.0.0.1:8000/app/login.html` — login page
+- `http://127.0.0.1:8000/docs` — interactive API documentation
+- `http://127.0.0.1:8000/health` — database health check
+
+The Compose stack uses the development credentials shown in
+[`docker-compose.yml`](docker-compose.yml). Do not use them in production.
+
+## Local Python setup
+
+Requirements:
+
+- Python 3.12
+- PostgreSQL 16 (or a compatible PostgreSQL database)
+- A PostgreSQL client such as `psql`/`createdb`, or Docker
+
+Create a virtual environment and install development dependencies:
 
 ```bash
 git clone https://github.com/ritesh44444/expense-tracker.git
 cd expense-tracker
-
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
+```
 
-cp .env.example .env   # Fill in DATABASE_URL, TEST_DATABASE_URL, SECRET_KEY
-createdb expense_tracker
-createdb expense_tracker_test
+Create a `.env` file in the repository root:
 
+```dotenv
+DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/expense_tracker
+TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/expense_tracker_test
+SECRET_KEY=replace-with-a-long-random-secret
+ALLOWED_ORIGINS=http://127.0.0.1:8000,http://localhost:8000
+```
+
+If Docker is available, start only the PostgreSQL service and create the test
+database:
+
+```bash
+docker compose up -d db
+docker compose exec db createdb -U postgres expense_tracker_test
+```
+
+Apply migrations and start the server:
+
+```bash
 alembic upgrade head
 uvicorn backend.main:app --reload
 ```
 
-Open **http://127.0.0.1:8000/app/login.html** in your browser.
+The app is then available at `http://127.0.0.1:8000/app/login.html`.
 
----
+## Configuration
 
-## 🔌 API Reference
+Settings are read from environment variables and an optional `.env` file.
+`DATABASE_URL` and `SECRET_KEY` are required.
 
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| `GET` | `/health` | Readiness probe (`SELECT 1` against Postgres) | Public |
-| `POST` | `/register` | Register a new user account (rate-limited) | Public |
-| `POST` | `/login` | Authenticate user and issue access + refresh tokens (rate-limited) | Public |
-| `POST` | `/demo-login` | One-click login into pre-seeded demo account (rate-limited) | Public |
-| `POST` | `/refresh` | Rotate refresh token and issue a fresh token pair (rate-limited) | Public |
-| `POST` | `/logout` | Revoke the supplied refresh token | Public |
-| `GET` | `/expenses` | Filter, search, sort, and paginate expenses | Bearer JWT |
-| `GET` | `/expenses/summary` | SQL-aggregated total, monthly & category breakdown | Bearer JWT |
-| `GET` | `/expenses/export` | Stream filtered expenses as `expenses.csv` | Bearer JWT |
-| `POST` | `/expenses/import` | Atomic bulk CSV import with row validation | Bearer JWT |
-| `GET` | `/expenses/{id}` | Fetch a single expense (owner-scoped) | Bearer JWT |
-| `POST` | `/expenses` | Create a new expense | Bearer JWT |
-| `PUT` | `/expenses/{id}` | Replace an expense | Bearer JWT |
-| `PATCH` | `/expenses/{id}` | Partially update an expense | Bearer JWT |
-| `DELETE` | `/expenses/{id}` | Delete an expense | Bearer JWT |
-| `PUT` | `/budgets` | Create or update a monthly category budget | Bearer JWT |
-| `GET` | `/budgets` | Monthly budgets paired with actual spend & status | Bearer JWT |
-| `DELETE` | `/budgets/{id}` | Delete a budget | Bearer JWT |
-| `POST` | `/recurring` | Schedule a weekly or monthly recurring expense | Bearer JWT |
-| `GET` | `/recurring` | List active recurring expense schedules | Bearer JWT |
-| `POST` | `/recurring/process` | Generate due recurring expenses atomically | Bearer JWT |
-| `DELETE` | `/recurring/{id}` | Delete a recurring expense schedule | Bearer JWT |
+| Variable | Required | Default | Purpose |
+|---|---:|---|---|
+| `DATABASE_URL` | Yes | — | SQLAlchemy PostgreSQL URL. `postgres://` and `postgresql://` URLs are normalized to the `psycopg` driver. |
+| `SECRET_KEY` | Yes | — | Secret used to sign access tokens. Use a long, random value in production. |
+| `TEST_DATABASE_URL` | Tests only | — | Dedicated test database URL. Tests drop and recreate tables in this database. |
+| `ALLOWED_ORIGINS` | No | `http://127.0.0.1:5500` | Comma-separated CORS origins, or a JSON array. |
+| `ALGORITHM` | No | `HS256` | JWT signing algorithm. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `30` | Access-token lifetime. |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | No | `7` | Refresh-token lifetime. |
+| `RATE_LIMIT_ENABLED` | No | `true` | Enable auth-route rate limiting. |
+| `AUTH_RATE_LIMIT_REQUESTS` | No | `20` | Auth requests allowed within the rate-limit window. |
+| `AUTH_RATE_LIMIT_WINDOW_SECONDS` | No | `60` | Sliding-window duration in seconds. |
 
----
+The frontend uses same-origin API requests when it is served by FastAPI.
+When opened through a Live Server at port 5500 or directly from a file,
+`frontend/script.js` sends requests to `http://127.0.0.1:8000`.
 
-## 🧪 Testing & CI
+## Features
 
-Tests run against a dedicated PostgreSQL test database (`TEST_DATABASE_URL`) via FastAPI `app.dependency_overrides[get_db]`, covering auth flows, refresh token rotation/reuse detection, sliding-window rate limiting (`429`), 1-click demo seeding, cross-user IDOR isolation (`404`), pagination/filtering, SQL aggregations, monthly budgets, recurring expenses, CSV formula sanitization, atomic CSV rollback, and `/health` failure handling.
+### Authentication and security
+
+- Argon2 password hashing through `pwdlib`
+- Short-lived HS256 access tokens and rotating refresh tokens
+- Refresh-token hashes stored in PostgreSQL
+- Reuse detection that revokes a user's active refresh tokens
+- Sliding-window rate limits on registration, login, demo login, and refresh
+- Owner-scoped database queries for expenses, budgets, and recurring rules
+- User registration race handling and password validation
+
+### Expense management
+
+- Create, replace, partially update, retrieve, and delete expenses
+- Filter by category, date range, and case-insensitive text search
+- Sort by date, amount, creation time, or title
+- Offset pagination with a maximum page size of 100
+- SQL totals, expense count, monthly spending, and category breakdown
+- Streaming CSV export and transactional CSV import
+
+### Budgets and recurring expenses
+
+- Upsert monthly category budgets
+- Compare each budget with actual spending for the selected month
+- Return `ok`, `warning`, or `over_budget` status
+- Schedule weekly or monthly recurring expenses
+- Process due schedules and generate expenses atomically
+- Clamp monthly schedules to the final day of shorter months
+
+### Browser interface
+
+- Registration, login, and one-click demo login
+- Dashboard summary and category chart
+- Expense search, filters, sorting, pagination, edit, and delete
+- Monthly budget management
+- Recurring-expense management
+- CSV import and export
+
+## API overview
+
+All `/expenses`, `/budgets`, and `/recurring` endpoints require
+`Authorization: Bearer <access_token>`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/` | Redirect browser requests to `/app/login.html`; return a JSON welcome message to API clients |
+| `GET` | `/health` | Check API and PostgreSQL connectivity |
+| `POST` | `/register` | Register a user |
+| `POST` | `/login` | Return access and refresh tokens |
+| `POST` | `/demo-login` | Return tokens for a seeded demo account |
+| `POST` | `/refresh` | Rotate a refresh token and return a new token pair |
+| `POST` | `/logout` | Revoke a refresh token |
+| `GET` | `/expenses` | List filtered, sorted, and paginated expenses |
+| `GET` | `/expenses/summary` | Return SQL-aggregated spending summaries |
+| `GET` | `/expenses/export` | Stream filtered expenses as CSV |
+| `POST` | `/expenses/import` | Transactionally import a CSV file |
+| `GET` | `/expenses/{id}` | Retrieve an owned expense |
+| `POST` | `/expenses` | Create an expense |
+| `PUT` | `/expenses/{id}` | Replace an expense |
+| `PATCH` | `/expenses/{id}` | Partially update an expense |
+| `DELETE` | `/expenses/{id}` | Delete an expense |
+| `PUT` | `/budgets` | Create or update a monthly category budget |
+| `GET` | `/budgets` | Return budgets and spending status for a month |
+| `DELETE` | `/budgets/{id}` | Delete an owned budget |
+| `POST` | `/recurring` | Create a recurring-expense schedule |
+| `GET` | `/recurring` | List active schedules |
+| `POST` | `/recurring/process` | Generate due expenses |
+| `DELETE` | `/recurring/{id}` | Delete an owned schedule |
+
+For request schemas, validation rules, and response shapes, use the interactive
+OpenAPI documentation at `/docs` or the machine-readable schema at `/openapi.json`.
+
+## CSV format
+
+CSV imports expect these columns:
+
+```csv
+title,amount,category,date,description
+Rent,15000.00,Housing,2026-01-01,Monthly rent
+```
+
+- `title`, `amount`, `category`, and `date` are required
+- `amount` must be greater than zero and has two-decimal precision
+- `date` uses ISO format (`YYYY-MM-DD`)
+- The import is limited to 2 MB and 1,000 rows
+- Invalid rows return a `422` response with row-level errors
+- A failed import is rolled back without partial writes
+- Exported cells are sanitized against spreadsheet formula injection
+
+A ready-to-use file is available at
+[`docs/sample_expenses.csv`](docs/sample_expenses.csv).
+
+## Testing
+
+Tests use a dedicated PostgreSQL database and create their own schema. They do
+not use `DATABASE_URL`; set `TEST_DATABASE_URL` to a disposable test database.
 
 ```bash
 ruff check .
 pytest --cov=backend --cov-report=term-missing -v
 ```
 
-**Latest run:** `42 passed`, `97%` backend statement coverage, `0` Ruff lint errors. GitHub Actions runs `ruff check .`, `alembic upgrade head`, `pytest`, and a production `docker build` check on every push and pull request.
+The test suite covers authentication, refresh rotation and reuse detection,
+rate limiting, owner isolation, expense filtering and pagination, summaries,
+budgets, recurring schedules, CSV validation and rollback, and health checks.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local workflow guidelines and [SECURITY.md](SECURITY.md) for security design details.
+The CI workflow also verifies Alembic migrations and builds the production
+Docker image. See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow
+details.
 
----
+## Project layout
 
-## 👨‍💻 Author
+```text
+expense-tracker/
+├── backend/
+│   ├── core/           # Settings, security, and rate limiting
+│   ├── routers/        # FastAPI HTTP endpoints
+│   ├── services/       # Business logic and database operations
+│   ├── database.py     # SQLAlchemy engine and session
+│   ├── main.py         # Application wiring and static frontend mount
+│   ├── models.py       # SQLAlchemy models
+│   └── schemas.py      # Pydantic request/response schemas
+├── frontend/           # HTML, CSS, and JavaScript browser UI
+├── alembic/            # Versioned database migrations
+├── tests/              # PostgreSQL-backed integration tests
+├── docs/               # Sample import data
+├── docker-compose.yml  # Local PostgreSQL + application stack
+├── Dockerfile          # Production container
+├── render.yaml         # Render deployment blueprint
+└── requirements*.txt   # Runtime and development dependencies
+```
 
-**Ritesh Shaw** · [GitHub](https://github.com/ritesh44444) · [Live Demo](https://expense-tracker-86mh.onrender.com)
+## Deployment
+
+The included [`Dockerfile`](Dockerfile) runs Alembic migrations before starting
+Uvicorn as a non-root user. [`render.yaml`](render.yaml) defines a Render web
+service and PostgreSQL database; it generates `SECRET_KEY` and supplies the
+managed database URL.
+
+For another hosting provider, provide `DATABASE_URL` and `SECRET_KEY`, run
+`alembic upgrade head`, and start:
+
+```bash
+uvicorn backend.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+```
+
+Set `ALLOWED_ORIGINS` to the public frontend origin when it is hosted separately.
+The included frontend is normally served from the same origin at `/app`.
+
+## Additional documentation
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development and pull-request workflow
+- [SECURITY.md](SECURITY.md) — security policy and vulnerability reporting
+- [LICENSE](LICENSE) — MIT license
