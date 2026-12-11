@@ -1,16 +1,89 @@
 # Expense Tracker
 
-A full-stack, multi-user expense tracker built with FastAPI, PostgreSQL,
-SQLAlchemy, and a dependency-free HTML/CSS/JavaScript frontend.
+**A production-minded full-stack finance API and browser application built to
+demonstrate secure multi-user design, database engineering, and clean backend
+architecture.**
 
 [![CI](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/ritesh44444/expense-tracker/actions/workflows/ci.yml)
 [![Live demo](https://img.shields.io/badge/Live%20demo-Render-46E3B7?style=flat&logo=render&logoColor=white)](https://expense-tracker-86mh.onrender.com)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-The application provides account registration and login, owner-scoped expense
-CRUD, filtering and pagination, SQL summaries, monthly budgets, recurring
-expense schedules, CSV import/export, and a responsive browser UI.
+> Expense Tracker is a multi-tenant personal finance application with a
+> FastAPI backend, PostgreSQL persistence, versioned migrations, a responsive
+> vanilla-JavaScript UI, and deployment-ready Docker configuration.
+
+## At a glance
+
+| | |
+|---|---|
+| **Backend** | FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic |
+| **Database** | PostgreSQL 16 with `Numeric(10, 2)` financial values |
+| **Security** | Argon2, HS256 JWTs, hashed rotating refresh tokens |
+| **Frontend** | HTML5, CSS3, vanilla JavaScript, Chart.js |
+| **Quality** | PostgreSQL-backed integration tests, Ruff, GitHub Actions |
+| **Deployment** | Docker, Docker Compose, non-root container, Render blueprint |
+
+### What this project demonstrates
+
+- **Secure multi-tenancy:** every expense, budget, and recurring rule is
+  queried by both record ID and authenticated user ID.
+- **Authentication engineering:** access-token validation, refresh-token
+  rotation, reuse detection, logout revocation, and auth-route rate limiting.
+- **Database-aware design:** SQL aggregation, composite indexes, transaction
+  boundaries, uniqueness constraints, and Alembic migrations.
+- **Production concerns:** health checks, CORS configuration, streaming
+  responses, CSV limits, formula sanitization, and containerized startup.
+- **Clean separation:** thin HTTP routers, reusable service modules, Pydantic
+  contracts, and SQLAlchemy ORM models.
+
+## System architecture
+
+```mermaid
+flowchart LR
+    Browser["Browser UI<br/>HTML / CSS / JavaScript"]
+    API["FastAPI application<br/>Routers + dependencies"]
+    Service["Service layer<br/>Business rules + SQL"]
+    ORM["SQLAlchemy ORM"]
+    DB[("PostgreSQL 16")]
+
+    Browser -->|"JSON + Bearer JWT"| API
+    API -->|"Validated request"| Service
+    Service --> ORM
+    ORM --> DB
+    API -->|"Same-origin static files"| Browser
+
+    Migrations["Alembic migrations"] --> DB
+    CI["GitHub Actions"] -->|"Lint, migrate, test, build"| API
+```
+
+The application serves the static frontend from `/app` and exposes the API from
+the same FastAPI process. This keeps local and production behavior simple while
+still allowing the frontend to call the API from a separate development origin.
+
+## Engineering decisions
+
+| Decision | Reason |
+|---|---|
+| `Decimal` + `Numeric(10, 2)` | Avoids binary floating-point rounding errors for money. |
+| Owner-scoped SQL queries | Prevents cross-user access even if a caller guesses another record ID. |
+| SHA-256 refresh-token hashes | Stores no raw refresh token in the database. |
+| Refresh reuse detection | Revokes all active sessions for a user if a rotated token is reused. |
+| SQL aggregation for summaries | Computes totals and category breakdowns in PostgreSQL rather than in Python. |
+| Composite indexes | Supports common `(user_id, date)` and `(user_id, category)` query patterns. |
+| Transactional CSV imports | Rolls back the entire upload if validation or database work fails. |
+| Streaming CSV export | Uses server-side batching to avoid loading every expense into memory. |
+| Router/service separation | Keeps HTTP concerns in routers and reusable business logic in services. |
+
+## Live demo
+
+The deployed application is available at
+[expense-tracker-86mh.onrender.com](https://expense-tracker-86mh.onrender.com).
+The Render free tier can sleep after inactivity, so the first request may take
+longer while the service starts.
+
+Use **Try Demo Account (1-Click)** to explore the dashboard without creating a
+new account.
 
 ## Quick start with Docker
 
